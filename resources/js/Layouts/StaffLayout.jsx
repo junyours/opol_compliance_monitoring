@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Head, usePage } from '@inertiajs/react';
 import StaffSidebar from '@/Components/StaffSidebar';
 import StaffTopbar from '@/Components/StaffTopbar';
+import EmailVerificationSuccessModal from '@/Components/EmailVerificationSuccessModal';
 
 export default function StaffLayout({ auth, header, children }) {
     const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -43,6 +44,7 @@ export default function StaffLayout({ auth, header, children }) {
                     </div>
                 </main>
             </div>
+            <EmailVerificationSuccessModal />
         </div>
     );
 }

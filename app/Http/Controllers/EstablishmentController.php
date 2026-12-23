@@ -4,20 +4,34 @@ namespace App\Http\Controllers;
 
 use App\Models\Establishment;
 use App\Models\BusinessType;
+use App\Models\ChecklistQuestion;
+use App\Models\Utility;
+use App\Services\ClearanceTemplateManager;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 
 class EstablishmentController extends Controller
 {
     // Show all establishments
-    public function index()
+    public function index(ClearanceTemplateManager $clearanceTemplates)
     {
         $establishments = Establishment::with('businessType')->get();
         $businessTypes = BusinessType::active()->orderBy('name')->get();
+        $checklistQuestions = ChecklistQuestion::query()
+            ->orderBy('category_id')
+            ->orderBy('id')
+            ->get(['id', 'question']);
+        $utilityForms = Utility::query()
+            ->orderBy('form_name')
+            ->orderBy('id')
+            ->get(['id', 'form_name', 'rows', 'columns']);
         
         return Inertia::render('Admin/Establishments', [
             'establishments' => $establishments,
-            'businessTypes' => $businessTypes
+            'businessTypes' => $businessTypes,
+            'checklistQuestions' => $checklistQuestions,
+            'utilityForms' => $utilityForms,
+            'clearanceTemplateUploaded' => $clearanceTemplates->hasCustomTemplate(),
         ]);
     }
 
@@ -36,6 +50,8 @@ class EstablishmentController extends Controller
     // Store new establishment
     public function store(Request $request)
     {
+        $this->uppercaseTextFields($request);
+
         $validated = $request->validate([
             'name' => 'nullable|string|max:255',
             'proponent' => 'nullable|string|max:255',
@@ -86,6 +102,8 @@ class EstablishmentController extends Controller
     // Update establishment
     public function update(Request $request, Establishment $establishment)
     {
+        $this->uppercaseTextFields($request);
+
         // Debug logging - check if method is called
         \Log::info('Update method called for establishment ID: ' . $establishment->id);
         
@@ -141,6 +159,16 @@ class EstablishmentController extends Controller
 
         return redirect()->route('admin.establishments.index')
                          ->with('success', 'Establishment updated successfully!');
+    }
+
+    private function uppercaseTextFields(Request $request): void
+    {
+        foreach (['name', 'proponent', 'address', 'email', 'Barangay'] as $field) {
+            $value = $request->input($field);
+            if (is_string($value)) {
+                $request->merge([$field => mb_strtoupper($value, 'UTF-8')]);
+            }
+        }
     }
 
     // Soft delete establishment (set to inactive)

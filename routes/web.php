@@ -13,7 +13,12 @@ use App\Http\Controllers\StaffController;
 use App\Http\Controllers\ChecklistQuestionController;
 use App\Http\Controllers\InspectionCategoryController;
 use App\Http\Controllers\EstablishmentController;
+use App\Http\Controllers\EstablishmentChecklistExportController;
+use App\Http\Controllers\ClearanceCertificateController;
+use App\Http\Controllers\ClearanceTemplateController;
+use App\Http\Controllers\EstablishmentImportController;
 use App\Http\Controllers\BusinessTypeController;
+use App\Http\Controllers\BusinessTypeImportController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\UtilityController;
@@ -38,9 +43,9 @@ Route::get('/dashboard', function () {
     if (auth()->check()) {
         $user = auth()->user();
         if ($user->role === 'staff') {
-            return redirect()->route('staff.dashboard');
+            return redirect()->route('staff.dashboard', request()->query());
         } elseif ($user->role === 'admin') {
-            return redirect()->route('admin.dashboard');
+            return redirect()->route('admin.dashboard', request()->query());
         }
     }
     return redirect()->route('login');
@@ -65,9 +70,32 @@ Route::middleware(['auth', 'admin'])->prefix('admin')->name('admin.')->group(fun
 
     // Show all establishments
     Route::get('establishments', [EstablishmentController::class, 'index'])->name('establishments.index');
+    Route::get('certificates/{year}/download', [ClearanceCertificateController::class, 'downloadArchive'])
+        ->whereNumber('year')
+        ->name('certificates.archive.download');
+    Route::get('csrf-token', fn () => response()->json(['token' => csrf_token()])->header('Cache-Control', 'no-store, private'))
+        ->name('csrf-token');
+    Route::get('establishments/checklist-export', EstablishmentChecklistExportController::class)->name('establishments.checklist-export');
+    Route::get('establishments/utility-export', [EstablishmentChecklistExportController::class, 'utilities'])->name('establishments.utility-export');
 
     // Store new establishment
     Route::post('establishments', [EstablishmentController::class, 'store'])->name('establishments.store');
+    Route::get('establishments/import/template', [EstablishmentImportController::class, 'template'])->name('establishments.import.template');
+    Route::post('establishments/import/preview', [EstablishmentImportController::class, 'preview'])->name('establishments.import.preview');
+    Route::post('establishments/import', [EstablishmentImportController::class, 'import'])->name('establishments.import');
+    Route::get('establishments/{establishment}/certificates', [ClearanceCertificateController::class, 'showHistory'])->name('establishments.certificates');
+    Route::get('establishments/{establishment}/clearance-certificates', [ClearanceCertificateController::class, 'index'])->name('establishments.clearance-certificates.index');
+    Route::post('establishments/{establishment}/clearance-certificates', [ClearanceCertificateController::class, 'issue'])->name('establishments.clearance-certificates.issue');
+    Route::get('certificates', [ClearanceCertificateController::class, 'archive'])->name('certificates.archive');
+    Route::get('certificates/{year}', [ClearanceCertificateController::class, 'archiveYear'])
+        ->whereNumber('year')
+        ->where('year', '[0-9]{4}')
+        ->name('certificates.archive.year');
+    Route::get('clearance-certificates/{clearanceCertificate}/download', [ClearanceCertificateController::class, 'download'])->name('clearance-certificates.download');
+    Route::get('clearance-certificates/{clearanceCertificate}/preview', [ClearanceCertificateController::class, 'preview'])->name('clearance-certificates.preview');
+    Route::post('clearance-template', [ClearanceTemplateController::class, 'upload'])->name('clearance-template.upload');
+    Route::delete('clearance-template', [ClearanceTemplateController::class, 'reset'])->name('clearance-template.reset');
+    Route::get('clearance-template/preview', [ClearanceTemplateController::class, 'preview'])->name('clearance-template.preview');
 
     // Update an establishment
     Route::put('establishments/{establishment}', [EstablishmentController::class, 'update'])->name('establishments.update');
@@ -82,6 +110,9 @@ Route::middleware(['auth', 'admin'])->prefix('admin')->name('admin.')->group(fun
     Route::get('business-types', [BusinessTypeController::class, 'indexPage'])->name('business-types.index-page');
     Route::get('business-types/api', [BusinessTypeController::class, 'index'])->name('business-types.index');
     Route::get('business-types/active', [BusinessTypeController::class, 'active'])->name('business-types.active');
+    Route::get('business-types/import/template', [BusinessTypeImportController::class, 'template'])->name('business-types.import.template');
+    Route::post('business-types/import/preview', [BusinessTypeImportController::class, 'preview'])->name('business-types.import.preview');
+    Route::post('business-types/import', [BusinessTypeImportController::class, 'import'])->name('business-types.import');
     Route::post('business-types', [BusinessTypeController::class, 'store'])->name('business-types.store');
     Route::put('business-types/{businessType}', [BusinessTypeController::class, 'update'])->name('business-types.update');
     Route::delete('business-types/{businessType}', [BusinessTypeController::class, 'destroy'])->name('business-types.destroy');

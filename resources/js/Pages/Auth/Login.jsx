@@ -115,6 +115,11 @@ export default function Login({ status, canResetPassword, accountLocked }) {
                         </div>
 
                         <form onSubmit={submit} className="space-y-4">
+                            {status && (
+                                <div role="status" className="rounded-lg border border-green-300 bg-green-50 px-4 py-3 text-sm text-green-800">
+                                    {status}
+                                </div>
+                            )}
 
                             {/* EMAIL */}
                             <div>
@@ -285,7 +290,7 @@ export default function Login({ status, canResetPassword, accountLocked }) {
                 {/* Footer */}
                 <footer className="relative z-10 py-4 text-center border-t border-white/10">
                     <div className="text-xs text-purple-200 space-y-1">
-                        <p>&copy; 2024 MENRO - Municipal Environment and Natural Resources Office. All rights reserved.</p>
+                        <p>&copy; 2026 MENRO - Municipal Environment and Natural Resources Office. All rights reserved.</p>
                     </div>
                 </footer>
             </div>

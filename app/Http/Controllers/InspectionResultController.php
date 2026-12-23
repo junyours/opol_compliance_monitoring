@@ -18,6 +18,7 @@ use Inertia\Inertia;
 use Dompdf\Dompdf;
 use Dompdf\Options;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Str;
 use App\Mail\InspectionReportMail;
 
 class InspectionResultController extends Controller
@@ -201,7 +202,7 @@ class InspectionResultController extends Controller
         $dompdf->render();
         
         // Generate filename
-        $filename = 'inspection-result-' . $inspectionResult->id . '-' . date('Y-m-d') . '.pdf';
+        $filename = (Str::slug($inspectionResult->establishment?->name ?? '') ?: 'inspection-result') . '.pdf';
         
         // Download PDF
         return $dompdf->stream($filename, [
@@ -348,13 +349,14 @@ class InspectionResultController extends Controller
             margin: 0; 
             padding: 0;
             line-height: 1.0;
-            color: #000;
+            color: #17243a;
+            background: #fffdf8;
             font-size: 12px;
         }
         .header { 
             text-align: center; 
             margin-bottom: 10px; 
-            border-bottom: 2px solid #000;
+            border-bottom: 2px double #b79752;
             padding-bottom: 5px;
         }
         .header-content {
@@ -424,7 +426,7 @@ class InspectionResultController extends Controller
             object-fit: contain;
         }
         .printed-name {
-            border-bottom: 1px solid #000;
+            border-bottom: 1px solid #b79752;
             display: inline-block;
             padding: 0 10px;
             font-size: 14px;
@@ -447,25 +449,34 @@ class InspectionResultController extends Controller
             font-size: 11px;
         }
         .main-table th, .main-table td {
-            border: 1px solid #000;
+            border: 1px solid #c5a45e;
             padding: 3px;
             text-align: left;
             vertical-align: top;
         }
         .main-table th {
-            background: #f0f0f0;
+            background: #edf1f7;
+            color: #17365d;
             font-weight: bold;
             text-align: center;
             font-size: 10px;
         }
         .section-header {
-            background: #e0e0e0;
+            background: #17365d;
+            color: #fffdf8;
+            border-top: 1px solid #b79752;
+            border-bottom: 1px solid #b79752;
             font-weight: bold;
             text-align: center;
             font-size: 11px;
             text-transform: uppercase;
         }
+        .main-table th.section-header, .checklist-table th.section-header {
+            background: #17365d;
+            color: #fffdf8;
+        }
         .label {
+            color: #17365d;
             font-weight: bold;
             font-size: 10px;
             white-space: nowrap;
@@ -482,33 +493,34 @@ class InspectionResultController extends Controller
             font-size: 9px;
         }
         .checklist-table th, .checklist-table td {
-            border: 1px solid #000;
+            border: 1px solid #c5a45e;
             padding: 2px;
             text-align: left;
             vertical-align: top;
             font-size: 9px;
         }
         .checklist-table th {
-            background: #f0f0f0;
+            background: #17365d;
+            color: #fffdf8;
             font-weight: bold;
             text-align: center;
             font-size: 9px;
         }
         .response-yes {
-            background: #d4edda;
-            color: #155724;
+            background: #e8f1eb;
+            color: #234b36;
             text-align: center;
             font-weight: bold;
         }
         .response-no {
-            background: #f8d7da;
-            color: #721c24;
+            background: #f4e7e8;
+            color: #702b37;
             text-align: center;
             font-weight: bold;
         }
         .response-na {
-            background: #e2e3e5;
-            color: #383d41;
+            background: #f0eee8;
+            color: #45413a;
             text-align: center;
             font-weight: bold;
         }
@@ -518,27 +530,27 @@ class InspectionResultController extends Controller
             color: #555;
         }
         .conditional-fields {
-            background: #e3f2fd;
-            border: 1px solid #90caf9;
+            background: #f8f3e7;
+            border: 1px solid #c5a45e;
             padding: 2px;
             margin: 1px 0;
             border-radius: 2px;
         }
         .conditional-label {
             font-weight: bold;
-            color: #1565c0;
+            color: #17365d;
             font-size: 8px;
         }
         .conditional-value {
-            color: #0d47a1;
+            color: #263d5b;
             font-size: 8px;
         }
         .footer { 
             margin-top: 15px; 
             text-align: left; 
             font-size: 11px; 
-            color: #000;
-            border-top: 1px solid #ccc;
+            color: #263d5b;
+            border-top: 1px solid #b79752;
             padding-top: 10px;
         }
         .signature-section {
@@ -558,13 +570,68 @@ class InspectionResultController extends Controller
             font-size: 11px;
         }
         .signature-line {
-            border-bottom: 1px solid #000;
+            border-bottom: 1px solid #b79752;
             height: 25px;
             margin-bottom: 3px;
             width: 200px;
         }
         .no-break {
             page-break-inside: avoid;
+        }
+        .page-decoration {
+            position: fixed;
+            top: -8mm;
+            right: -8mm;
+            bottom: -8mm;
+            left: -8mm;
+            z-index: -1;
+            border: 3px solid #17365d;
+            outline: 1px solid #c5a45e;
+        }
+        .page-decoration .inner-frame {
+            position: absolute;
+            top: 2mm;
+            right: 2mm;
+            bottom: 2mm;
+            left: 2mm;
+            border: 1px solid #d6b866;
+        }
+        .page-decoration .building-watermark {
+            position: absolute;
+            left: 10mm;
+            bottom: 3mm;
+            width: 170mm;
+            height: auto;
+            opacity: 0.12;
+        }
+        .page-decoration .corner {
+            position: absolute;
+            width: 0;
+            height: 0;
+        }
+        .page-decoration .top-left {
+            top: 0;
+            left: 0;
+            border-top: 10mm solid #17365d;
+            border-right: 14mm solid transparent;
+        }
+        .page-decoration .top-right {
+            top: 0;
+            right: 0;
+            border-top: 10mm solid #17365d;
+            border-left: 14mm solid transparent;
+        }
+        .page-decoration .bottom-left {
+            bottom: 0;
+            left: 0;
+            border-bottom: 10mm solid #17365d;
+            border-right: 14mm solid transparent;
+        }
+        .page-decoration .bottom-right {
+            right: 0;
+            bottom: 0;
+            border-bottom: 10mm solid #17365d;
+            border-left: 14mm solid transparent;
         }
     </style>
 </head>
@@ -587,8 +654,24 @@ class InspectionResultController extends Controller
             $opolLogoData = file_get_contents($opolLogoPath);
             $opolLogoBase64 = 'data:image/png;base64,' . base64_encode($opolLogoData);
         }
+
+        $buildingImagePath = public_path('images/bagong-opol.jpg');
+        $buildingImageData = file_get_contents($buildingImagePath);
+        if ($buildingImageData === false) {
+            throw new \RuntimeException('Unable to read the Opol background image.');
+        }
+        $buildingImageBase64 = 'data:image/jpeg;base64,' . base64_encode($buildingImageData);
+
+        $html .= '<div class="page-decoration">
+            <div class="inner-frame"></div>
+            <img class="building-watermark" src="' . $buildingImageBase64 . '" alt="">
+            <span class="corner top-left"></span>
+            <span class="corner top-right"></span>
+            <span class="corner bottom-left"></span>
+            <span class="corner bottom-right"></span>
+        </div>';
         
-        $html .= '<table style="width: 100%; margin-bottom: 10px; border-bottom: 2px solid #000; padding-bottom: 5px;">
+        $html .= '<table style="width: 100%; margin-bottom: 10px; border-bottom: 2px double #b79752; padding-bottom: 5px;">
             <tr>
                 <td style="width: 80px; vertical-align: middle; text-align: left;">
                     <img src="' . $opolLogoBase64 . '" alt="Left Logo" width="80">
@@ -662,7 +745,7 @@ class InspectionResultController extends Controller
         foreach ($groupedResponses as $category => $responses) {
             // Category row
             $html .= '<tr>
-                <td colspan="5" style="background: #f8f8f8; font-weight: bold; text-align: left; padding-left: 10px;">
+                <td colspan="5" style="background: #f5f0e5; color: #17365d; font-weight: bold; text-align: left; padding-left: 10px;">
                     ' . htmlspecialchars($category) . '
                 </td>
             </tr>';
@@ -778,7 +861,7 @@ class InspectionResultController extends Controller
                     <td>
                         <div style="display: flex; align-items: center; gap: 15px; margin-bottom: 5px;">
                             <strong>INSPECTOR SIGNATURE :</strong>
-                            <span style="position: relative; display: inline-block; border-bottom: 1px solid #000; padding: 0 5px;">
+                            <span style="position: relative; display: inline-block; border-bottom: 1px solid #b79752; padding: 0 5px;">
                                 ' . htmlspecialchars(($staff->first_name ?? '') . ' ' . ($staff->last_name ?? '')) . '
                                 ';
                         
@@ -795,7 +878,7 @@ class InspectionResultController extends Controller
                     <td style="padding-top: 20px;">
                         <div style="display: flex; align-items: center; gap: 15px; margin-bottom:5px;">
                             <strong>RECEIVER NAME & SIGNATURE:</strong>
-                            <span style="position: relative; display: inline-block; border-bottom: 1px solid #000; padding: 0 5px;">
+                            <span style="position: relative; display: inline-block; border-bottom: 1px solid #b79752; padding: 0 5px;">
                                 ' . htmlspecialchars($inspectionResult->receiver_name) . '
                                 ';
                         
@@ -805,10 +888,10 @@ class InspectionResultController extends Controller
                         }
                         
                         $html .= '</span>
-                            <span style="position: relative; display: inline-block; border-bottom: 1px solid #000; padding: 0 5px;">
+                            <span style="position: relative; display: inline-block; border-bottom: 1px solid #b79752; padding: 0 5px;">
                                 <strong>DATE :</strong> ' . ($inspectionResult->updated_at ? date('M d, Y', strtotime($inspectionResult->updated_at)) : '___________') . '
                             </span>
-                            <span style="position: relative; display: inline-block; border-bottom: 1px solid #000; padding: 0 5px;">
+                            <span style="position: relative; display: inline-block; border-bottom: 1px solid #b79752; padding: 0 5px;">
                                 <strong>TIME:</strong> ' . ($inspectionResult->updated_at ? date('h:i A', strtotime($inspectionResult->updated_at)) : '___________') . '
                             </span>
                         </div>

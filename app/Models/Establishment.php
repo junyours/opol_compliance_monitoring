@@ -40,4 +40,9 @@ class Establishment extends Model
     {
         return $this->belongsTo(BusinessType::class, 'type_of_business_id');
     }
+
+    public function clearanceCertificates(): HasMany
+    {
+        return $this->hasMany(ClearanceCertificate::class);
+    }
 }

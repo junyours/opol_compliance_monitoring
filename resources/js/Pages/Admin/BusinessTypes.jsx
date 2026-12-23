@@ -1,12 +1,15 @@
 import React, { useState } from 'react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Head, usePage, Link, useForm } from '@inertiajs/react';
+import { Inertia } from '@inertiajs/inertia';
 import { useNotification } from '@/Components/ValidationSystem';
 import Pagination from '@/Components/Pagination';
+import BusinessTypeImportModal from '@/Components/BusinessTypeImportModal';
 import { 
   TrashIcon, 
   PencilSquareIcon, 
   PlusIcon,
+  ArrowUpTrayIcon,
   MagnifyingGlassIcon,
   BuildingOfficeIcon
 } from '@heroicons/react/24/outline';
@@ -14,6 +17,7 @@ import {
 export default function Index({ auth }) {
   const { businessTypes, flash } = usePage().props;
   const [modalOpen, setModalOpen] = useState(false);
+  const [importModalOpen, setImportModalOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
   const itemsPerPage = 10;
@@ -251,13 +255,22 @@ export default function Index({ auth }) {
                 />
               </div>
             </div>
-            <button
-              onClick={handleCreate}
-              className="inline-flex items-center px-4 py-2 bg-gradient-to-r from-purple-600 to-purple-700 text-white rounded-lg hover:from-purple-700 hover:to-purple-800 transition-all duration-200 shadow-sm hover:shadow-md text-sm"
-            >
-              <PlusIcon className="w-4 h-4 mr-2" />
-              Add New Type
-            </button>
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <button
+                onClick={() => setImportModalOpen(true)}
+                className="inline-flex items-center justify-center rounded-lg border border-purple-200 px-4 py-2 text-sm text-purple-700 transition-all duration-200 hover:bg-purple-50"
+              >
+                <ArrowUpTrayIcon className="mr-2 h-4 w-4" />
+                Import Excel
+              </button>
+              <button
+                onClick={handleCreate}
+                className="inline-flex items-center justify-center rounded-lg bg-gradient-to-r from-purple-600 to-purple-700 px-4 py-2 text-sm text-white shadow-sm transition-all duration-200 hover:from-purple-700 hover:to-purple-800 hover:shadow-md"
+              >
+                <PlusIcon className="mr-2 h-4 w-4" />
+                Add New Type
+              </button>
+            </div>
           </div>
         </div>
 
@@ -362,6 +375,15 @@ export default function Index({ auth }) {
             totalItems={totalItems}
           />
         </div>
+
+        <BusinessTypeImportModal
+          isOpen={importModalOpen}
+          onClose={() => setImportModalOpen(false)}
+          onImported={(count) => {
+            showSuccess('Import complete', `${count} business types imported successfully.`);
+            Inertia.reload({ only: ['businessTypes'] });
+          }}
+        />
 
         {/* Modal */}
         {modalOpen && (

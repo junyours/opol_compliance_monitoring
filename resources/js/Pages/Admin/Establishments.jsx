@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Head, usePage } from '@inertiajs/react';
+import { Head, Link, usePage } from '@inertiajs/react';
 import { Inertia } from '@inertiajs/inertia';
 import EstablishmentModal from '@/Components/EstablishmentModal';
+import EstablishmentImportModal from '@/Components/EstablishmentImportModal';
 import { useNotification } from '@/Components/ValidationSystem';
 import Pagination from '@/Components/Pagination';
 import { 
@@ -11,10 +12,13 @@ import {
   EyeIcon,
   BuildingOfficeIcon,
   PlusIcon,
+  ArrowUpTrayIcon,
   MagnifyingGlassIcon,
   EnvelopeIcon,
   XMarkIcon,
   CalendarIcon,
+  DocumentArrowDownIcon,
+  DocumentTextIcon,
   UserIcon,
   CheckCircleIcon,
   XCircleIcon,
@@ -22,10 +26,34 @@ import {
   ExclamationTriangleIcon
 } from '@heroicons/react/24/outline';
 
-export default function Index({ auth, businessTypes = [] }) {
-  const { establishments, flash } = usePage().props;
+export default function Index({
+  auth,
+  businessTypes = [],
+  checklistQuestions = [],
+  utilityForms = [],
+  clearanceTemplateUploaded = false
+}) {
+  const { establishments, flash, utilityForms: pageUtilityForms = [] } = usePage().props;
+  const availableUtilityForms = utilityForms.length > 0 ? utilityForms : pageUtilityForms;
   const [modalOpen, setModalOpen] = useState(false);
+  const [importModalOpen, setImportModalOpen] = useState(false);
+  const [templateModalOpen, setTemplateModalOpen] = useState(false);
+  const [templateFile, setTemplateFile] = useState(null);
+  const [isSavingTemplate, setIsSavingTemplate] = useState(false);
+  const [hasCustomTemplate, setHasCustomTemplate] = useState(clearanceTemplateUploaded);
   const [searchTerm, setSearchTerm] = useState('');
+  const [exportDateFrom, setExportDateFrom] = useState('');
+  const [exportDateTo, setExportDateTo] = useState('');
+  const [exportBusinessTypes, setExportBusinessTypes] = useState([]);
+  const [exportBusinessTypeSearch, setExportBusinessTypeSearch] = useState('');
+  const [exportChecklistQuestionIds, setExportChecklistQuestionIds] = useState(null);
+  const [exportChecklistQuestionSearch, setExportChecklistQuestionSearch] = useState('');
+  const [exportUtilityIds, setExportUtilityIds] = useState(null);
+  const [exportUtilitySearch, setExportUtilitySearch] = useState('');
+  const [exportUtilityColumnKeys, setExportUtilityColumnKeys] = useState(null);
+  const [exportUtilityColumnSearch, setExportUtilityColumnSearch] = useState('');
+  const [isExportingChecklist, setIsExportingChecklist] = useState(false);
+  const [isExportingUtilities, setIsExportingUtilities] = useState(false);
   const [editingEstablishment, setEditingEstablishment] = useState(null);
   const [inspectionHistoryModal, setInspectionHistoryModal] = useState(false);
   const [selectedEstablishment, setSelectedEstablishment] = useState(null);
@@ -34,6 +62,9 @@ export default function Index({ auth, businessTypes = [] }) {
   const [penaltiesModal, setPenaltiesModal] = useState(false);
   const [penalties, setPenalties] = useState([]);
   const [loadingPenalties, setLoadingPenalties] = useState(false);
+  const [issuingCertificateId, setIssuingCertificateId] = useState(null);
+  const [checkingCertificateId, setCheckingCertificateId] = useState(null);
+  const [certificateWarning, setCertificateWarning] = useState(null);
   const [currentPage, setCurrentPage] = useState(1);
   const itemsPerPage = 10;
 
@@ -108,6 +139,196 @@ export default function Index({ auth, businessTypes = [] }) {
           handleEstablishmentError(errors, 'delete establishment');
         }
       });
+    }
+  };
+
+  const handleGenerateCertificate = async (establishment) => {
+    let csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content');
+
+    setIssuingCertificateId(establishment.id);
+
+    try {
+      const refreshCsrfToken = async () => {
+        const tokenResponse = await fetch('/admin/csrf-token', {
+          credentials: 'same-origin',
+          cache: 'no-store',
+          headers: {
+            'Accept': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest'
+          }
+        });
+
+        if (!tokenResponse.ok || tokenResponse.redirected) {
+          throw new Error('Your session may have expired. Refresh the page and sign in again before issuing a clearance.');
+        }
+
+        const tokenData = await tokenResponse.json();
+        if (typeof tokenData.token !== 'string' || tokenData.token === '') {
+          throw new Error('Unable to refresh the security token. Refresh the page and try again.');
+        }
+
+        document.querySelector('meta[name="csrf-token"]')?.setAttribute('content', tokenData.token);
+        return tokenData.token;
+      };
+      const requestClearancePdf = (token) => fetch(`/admin/establishments/${establishment.id}/clearance-certificates`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+          'Accept': 'application/json, application/pdf',
+          'X-CSRF-TOKEN': token,
+          'X-Requested-With': 'XMLHttpRequest'
+        }
+      });
+      if (!csrfToken) {
+        csrfToken = await refreshCsrfToken();
+      }
+
+      let response = await requestClearancePdf(csrfToken);
+      if (response.status === 419) {
+        csrfToken = await refreshCsrfToken();
+        response = await requestClearancePdf(csrfToken);
+      }
+
+      if (response.status === 419) {
+        throw new Error('The security token is still invalid. Refresh the page and try again.');
+      }
+
+      if (!response.ok) {
+        const data = await response.json();
+        const validationMessages = Object.values(data.errors || {}).flat();
+        showError('Unable to issue clearance', validationMessages.join(' ') || data.message || 'Please try again.');
+        return;
+      }
+
+      const pdf = await response.blob();
+      const disposition = response.headers.get('Content-Disposition') || '';
+      const filename = disposition.match(/filename="?([^";]+)"?/i)?.[1] || 'environmental-clearance.pdf';
+      const downloadUrl = URL.createObjectURL(pdf);
+      const downloadLink = document.createElement('a');
+      downloadLink.href = downloadUrl;
+      downloadLink.download = filename;
+      document.body.appendChild(downloadLink);
+      downloadLink.click();
+      downloadLink.remove();
+      window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
+
+      showSuccess('Clearance issued', `${filename} was generated and saved to the certificate history.`);
+      Inertia.reload({ only: ['establishments'] });
+    } catch (error) {
+      showError('Error', error.message || 'Failed to generate the environmental clearance.');
+    } finally {
+      setIssuingCertificateId(null);
+    }
+  };
+
+  const handleIssueCertificate = async (establishment) => {
+    setCheckingCertificateId(establishment.id);
+
+    try {
+      const response = await fetch(`/admin/establishments/${establishment.id}/clearance-certificates`, {
+        headers: { 'Accept': 'application/json' }
+      });
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.message || 'Unable to check the establishment certificate history.');
+      }
+
+      if (data.has_current_year_certificate) {
+        setCertificateWarning({
+          establishment,
+          year: data.current_year
+        });
+        return;
+      }
+
+      if (window.confirm(`Generate a new environmental clearance for ${establishment.name}?`)) {
+        await handleGenerateCertificate(establishment);
+      }
+    } catch (error) {
+      showError('Error', error.message || 'Unable to check the establishment certificate history.');
+    } finally {
+      setCheckingCertificateId(null);
+    }
+  };
+
+  const handleTemplateUpload = async (event) => {
+    event.preventDefault();
+    if (!templateFile) {
+      showError('Template required', 'Choose a DOCX template to upload.');
+      return;
+    }
+
+    const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content');
+    if (!csrfToken) {
+      showError('Error', 'Unable to update the template because the security token is missing. Refresh the page and try again.');
+      return;
+    }
+
+    const formData = new FormData();
+    formData.append('template', templateFile);
+    setIsSavingTemplate(true);
+
+    try {
+      const response = await fetch('/admin/clearance-template', {
+        method: 'POST',
+        headers: {
+          'Accept': 'application/json',
+          'X-CSRF-TOKEN': csrfToken,
+          'X-Requested-With': 'XMLHttpRequest'
+        },
+        body: formData
+      });
+      const data = await response.json();
+
+      if (!response.ok) {
+        const messages = Object.values(data.errors || {}).flat();
+        throw new Error(messages.join(' ') || data.message || 'Unable to update the clearance template.');
+      }
+
+      setHasCustomTemplate(data.using_custom_template);
+      setTemplateFile(null);
+      showSuccess('Template updated', data.message);
+    } catch (error) {
+      showError('Template upload failed', error.message || 'Unable to update the clearance template.');
+    } finally {
+      setIsSavingTemplate(false);
+    }
+  };
+
+  const handleResetTemplate = async () => {
+    if (!window.confirm('Restore the original bundled clearance template?')) {
+      return;
+    }
+
+    const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content');
+    if (!csrfToken) {
+      showError('Error', 'Unable to restore the template because the security token is missing. Refresh the page and try again.');
+      return;
+    }
+
+    setIsSavingTemplate(true);
+    try {
+      const response = await fetch('/admin/clearance-template', {
+        method: 'DELETE',
+        headers: {
+          'Accept': 'application/json',
+          'X-CSRF-TOKEN': csrfToken,
+          'X-Requested-With': 'XMLHttpRequest'
+        }
+      });
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.message || 'Unable to restore the bundled clearance template.');
+      }
+
+      setHasCustomTemplate(false);
+      showSuccess('Template restored', data.message);
+    } catch (error) {
+      showError('Template reset failed', error.message || 'Unable to restore the bundled clearance template.');
+    } finally {
+      setIsSavingTemplate(false);
     }
   };
 
@@ -305,6 +526,104 @@ export default function Index({ auth, businessTypes = [] }) {
     });
   };
 
+  const hasValidExportDateRange = () => {
+    if (exportDateFrom && exportDateTo && exportDateFrom > exportDateTo) {
+      showError('Invalid date range', 'The start date must be on or before the end date.');
+      return false;
+    }
+
+    return true;
+  };
+
+  const buildExportParams = () => {
+    const params = new URLSearchParams();
+    if (exportDateFrom) params.set('date_from', exportDateFrom);
+    if (exportDateTo) params.set('date_to', exportDateTo);
+    if (searchTerm.trim()) params.set('search', searchTerm.trim());
+    exportBusinessTypes.forEach((businessTypeId) => params.append('business_types[]', businessTypeId));
+    return params;
+  };
+
+  const downloadExcelExport = async (url, fallbackFilename, loadingMessage, errorTitle, setExporting) => {
+    setExporting(true);
+    showLoading(loadingMessage);
+    try {
+      const response = await fetch(url, {
+        headers: { Accept: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/json' }
+      });
+
+      if (!response.ok) {
+        const data = await response.json();
+        const validationMessages = Object.values(data.errors || {}).flat();
+        throw new Error(validationMessages.join(' ') || data.message || 'Unable to export the establishment report.');
+      }
+
+      const file = await response.blob();
+      const disposition = response.headers.get('Content-Disposition') || '';
+      const filename = disposition.match(/filename="?([^";]+)"?/i)?.[1] || fallbackFilename;
+      const downloadUrl = URL.createObjectURL(file);
+      const downloadLink = document.createElement('a');
+      downloadLink.href = downloadUrl;
+      downloadLink.download = filename;
+      document.body.appendChild(downloadLink);
+      downloadLink.click();
+      downloadLink.remove();
+      window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
+    } catch (error) {
+      showError(errorTitle, error.message || 'Unable to export the establishment report.');
+    } finally {
+      hideLoading();
+      setExporting(false);
+    }
+  };
+
+  const handleExportChecklist = async () => {
+    if (!hasValidExportDateRange()) return;
+
+    const params = buildExportParams();
+    if (exportChecklistQuestionIds !== null) {
+      params.set('question_filter_active', '1');
+      exportChecklistQuestionIds.forEach((questionId) => params.append('checklist_questions[]', questionId));
+    }
+
+    await downloadExcelExport(
+      `/admin/establishments/checklist-export?${params.toString()}`,
+      'establishment-checklist.xlsx',
+      'Preparing checklist Excel export...',
+      'Checklist export failed',
+      setIsExportingChecklist
+    );
+  };
+
+  const handleExportUtilities = async () => {
+    if (!hasValidExportDateRange()) return;
+
+    const params = buildExportParams();
+    if (exportUtilityIds !== null) {
+      params.set('utility_filter_active', '1');
+      exportUtilityIds.forEach((utilityId) => params.append('utilities[]', utilityId));
+    }
+    if (exportUtilityColumnKeys !== null) {
+      params.set('utility_column_filter_active', '1');
+      exportUtilityColumnOptions
+        .filter((column) => exportUtilityColumnKeys.includes(column.key))
+        .forEach((column) => {
+          params.append(
+            `utility_columns[${column.utilityId}][${column.columnIndex}][]`,
+            column.rowIndex
+          );
+        });
+    }
+
+    await downloadExcelExport(
+      `/admin/establishments/utility-export?${params.toString()}`,
+      'establishment-utilities.xlsx',
+      'Preparing utilities Excel export...',
+      'Utilities export failed',
+      setIsExportingUtilities
+    );
+  };
+
   const filteredEstablishments = establishments.filter(est => 
     est.name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
     est.proponent?.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -312,6 +631,56 @@ export default function Index({ auth, businessTypes = [] }) {
     est.Barangay?.toLowerCase().includes(searchTerm.toLowerCase()) ||
     est.email?.toLowerCase().includes(searchTerm.toLowerCase())
   );
+  const filteredExportBusinessTypes = businessTypes.filter((businessType) =>
+    businessType.name?.toLowerCase().includes(exportBusinessTypeSearch.trim().toLowerCase())
+  );
+  const filteredExportChecklistQuestions = checklistQuestions.filter((question) =>
+    question.question?.toLowerCase().includes(exportChecklistQuestionSearch.trim().toLowerCase())
+  );
+  const filteredExportUtilities = availableUtilityForms.filter((utility) =>
+    utility.form_name?.toLowerCase().includes(exportUtilitySearch.trim().toLowerCase())
+  );
+  const selectedExportUtilities = (exportUtilityIds === null
+    ? availableUtilityForms
+    : availableUtilityForms.filter((utility) => exportUtilityIds.includes(String(utility.id))));
+  const exportUtilityColumnGroups = selectedExportUtilities
+    .map((utility) => ({
+      utilityId: String(utility.id),
+      utilityName: utility.form_name,
+      columns: (utility.columns || [])
+        .map((column, columnIndex) => ({
+          name: column.name,
+          columnIndex,
+          fields: (utility.rows || [])
+            .map((row, rowIndex) => ({
+              key: `${utility.id}:${columnIndex}:${rowIndex}`,
+              utilityId: String(utility.id),
+              columnIndex,
+              rowIndex,
+              name: row.name
+            }))
+            .filter((field) => field.name?.trim())
+        }))
+        .filter((column) => column.name?.trim() && column.fields.length > 0)
+    }))
+    .filter((utility) => utility.columns.length > 0);
+  const exportUtilityColumnOptions = exportUtilityColumnGroups
+    .flatMap((utility) => utility.columns.flatMap((column) => column.fields));
+  const filteredExportUtilityColumnGroups = exportUtilityColumnGroups
+    .map((utility) => ({
+      ...utility,
+      columns: utility.columns
+        .map((column) => ({
+          ...column,
+          fields: column.fields.filter((field) =>
+            `${utility.utilityName} ${column.name} ${field.name}`
+              .toLowerCase()
+              .includes(exportUtilityColumnSearch.trim().toLowerCase())
+          )
+        }))
+        .filter((column) => column.fields.length > 0)
+    }))
+    .filter((utility) => utility.columns.length > 0);
 
   // Pagination logic
   const totalItems = filteredEstablishments.length;
@@ -451,15 +820,536 @@ export default function Index({ auth, businessTypes = [] }) {
                 />
               </div>
             </div>
-            <button
-              onClick={() => setModalOpen(true)}
-              className="inline-flex items-center px-4 py-2 bg-gradient-to-r from-blue-600 to-blue-700 text-white rounded-lg hover:from-blue-700 hover:to-blue-800 transition-all duration-200 shadow-sm hover:shadow-md text-sm"
-            >
-              <PlusIcon className="w-4 h-4 mr-2" />
-              Add New
-            </button>
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <button
+                onClick={() => setTemplateModalOpen(true)}
+                className="inline-flex items-center justify-center rounded-lg border border-indigo-200 px-4 py-2 text-sm text-indigo-700 transition-all duration-200 hover:bg-indigo-50"
+              >
+                <DocumentTextIcon className="mr-2 h-4 w-4" />
+                Certificate Template
+              </button>
+              <button
+                onClick={() => setImportModalOpen(true)}
+                className="inline-flex items-center justify-center rounded-lg border border-blue-200 px-4 py-2 text-sm text-blue-700 transition-all duration-200 hover:bg-blue-50"
+              >
+                <ArrowUpTrayIcon className="mr-2 h-4 w-4" />
+                Import Excel
+              </button>
+              <button
+                onClick={() => setModalOpen(true)}
+                className="inline-flex items-center justify-center rounded-lg bg-gradient-to-r from-blue-600 to-blue-700 px-4 py-2 text-sm text-white shadow-sm transition-all duration-200 hover:from-blue-700 hover:to-blue-800 hover:shadow-md"
+              >
+                <PlusIcon className="mr-2 h-4 w-4" />
+                Add New
+              </button>
+            </div>
+          </div>
+          <div className="mt-4 border-t border-gray-100 pt-4">
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+              <div className="mb-4 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+                <div>
+                  <h3 className="text-sm font-semibold text-slate-800">Export reports</h3>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    Choose filters, then export a checklist or utility report.
+                  </p>
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:flex lg:shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleExportChecklist}
+                    disabled={isExportingChecklist || isExportingUtilities}
+                    className="inline-flex min-h-11 items-center justify-center whitespace-nowrap rounded-lg bg-green-700 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-green-800 disabled:cursor-not-allowed disabled:opacity-60 lg:min-w-48"
+                  >
+                    <DocumentArrowDownIcon className="mr-2 h-4 w-4 shrink-0" />
+                    {isExportingChecklist ? 'Exporting...' : 'Export Checklist Excel'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleExportUtilities}
+                    disabled={isExportingChecklist || isExportingUtilities}
+                    className="inline-flex min-h-11 items-center justify-center whitespace-nowrap rounded-lg bg-blue-700 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-60 lg:min-w-48"
+                  >
+                    <DocumentArrowDownIcon className="mr-2 h-4 w-4 shrink-0" />
+                    {isExportingUtilities ? 'Exporting...' : 'Export Utilities Excel'}
+                  </button>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6">
+              <label className="flex min-w-0 flex-col gap-1 text-xs font-medium text-gray-600">
+                Inspection date from
+                <input
+                  type="date"
+                  value={exportDateFrom}
+                  onChange={(e) => setExportDateFrom(e.target.value)}
+                  className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900"
+                />
+              </label>
+              <label className="flex min-w-0 flex-col gap-1 text-xs font-medium text-gray-600">
+                Inspection date to
+                <input
+                  type="date"
+                  value={exportDateTo}
+                  onChange={(e) => setExportDateTo(e.target.value)}
+                  className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900"
+                />
+              </label>
+              <details className="relative min-w-0">
+                <summary className="flex min-h-10 w-full cursor-pointer items-center justify-between gap-2 rounded-lg border border-gray-300 bg-white px-3 py-2 text-left text-sm text-gray-700 hover:border-blue-300 hover:bg-blue-50/40">
+                  Type of Business{exportBusinessTypes.length ? ` (${exportBusinessTypes.length} selected)` : ' (all)'}
+                </summary>
+                <div className="absolute z-20 mt-1 w-72 rounded-lg border border-gray-200 bg-white p-3 shadow-lg">
+                  <div className="relative mb-2">
+                    <MagnifyingGlassIcon className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+                    <input
+                      type="search"
+                      value={exportBusinessTypeSearch}
+                      onChange={(e) => setExportBusinessTypeSearch(e.target.value)}
+                      placeholder="Search business types..."
+                      aria-label="Search business types"
+                      className="w-full rounded-md border border-gray-300 py-2 pl-8 pr-3 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                    />
+                  </div>
+                  <div className="max-h-48 overflow-y-auto">
+                    {filteredExportBusinessTypes.map((businessType) => {
+                      const businessTypeId = String(businessType.id);
+                      return (
+                        <label key={businessType.id} className="flex items-center gap-2 py-1 text-sm text-gray-700">
+                          <input
+                            type="checkbox"
+                            checked={exportBusinessTypes.includes(businessTypeId)}
+                            onChange={(e) => setExportBusinessTypes((current) => (
+                              e.target.checked
+                                ? [...current, businessTypeId]
+                                : current.filter((id) => id !== businessTypeId)
+                            ))}
+                            className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                          />
+                          {businessType.name}
+                        </label>
+                      );
+                    })}
+                    {businessTypes.length === 0 && (
+                      <p className="py-2 text-sm text-gray-500">No business types available.</p>
+                    )}
+                    {businessTypes.length > 0 && filteredExportBusinessTypes.length === 0 && (
+                      <p className="py-2 text-sm text-gray-500">No matching business types found.</p>
+                    )}
+                  </div>
+                </div>
+              </details>
+              <details className="relative min-w-0">
+                <summary className="flex min-h-10 w-full cursor-pointer items-center justify-between gap-2 rounded-lg border border-gray-300 bg-white px-3 py-2 text-left text-sm text-gray-700 hover:border-blue-300 hover:bg-blue-50/40">
+                  Checklist Questions{exportChecklistQuestionIds === null
+                    ? ' (all)'
+                    : ` (${exportChecklistQuestionIds.length} selected)`}
+                </summary>
+                <div className="absolute z-20 mt-1 w-80 rounded-lg border border-gray-200 bg-white p-3 shadow-lg">
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setExportChecklistQuestionIds(null)}
+                      className="text-xs font-medium text-blue-700 hover:text-blue-900"
+                    >
+                      All questions
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setExportChecklistQuestionIds([])}
+                      className="text-xs font-medium text-gray-600 hover:text-gray-900"
+                    >
+                      Clear selection
+                    </button>
+                  </div>
+                  <p className="mb-2 text-xs text-gray-500">
+                    Select specific questions to export only those checklist columns.
+                  </p>
+                  <div className="relative mb-2">
+                    <MagnifyingGlassIcon className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+                    <input
+                      type="search"
+                      value={exportChecklistQuestionSearch}
+                      onChange={(e) => setExportChecklistQuestionSearch(e.target.value)}
+                      placeholder="Search checklist questions..."
+                      aria-label="Search checklist questions"
+                      className="w-full rounded-md border border-gray-300 py-2 pl-8 pr-3 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                    />
+                  </div>
+                  <div className="max-h-48 overflow-y-auto">
+                    {filteredExportChecklistQuestions.map((question) => {
+                      const questionId = String(question.id);
+                      return (
+                        <label key={question.id} className="flex items-start gap-2 py-1 text-sm text-gray-700">
+                          <input
+                            type="checkbox"
+                            checked={exportChecklistQuestionIds?.includes(questionId) || false}
+                            onChange={(e) => setExportChecklistQuestionIds((current) => {
+                              const selected = current || [];
+                              return e.target.checked
+                                ? [...selected, questionId]
+                                : selected.filter((id) => id !== questionId);
+                            })}
+                            className="mt-0.5 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                          />
+                          <span>{question.question}</span>
+                        </label>
+                      );
+                    })}
+                    {checklistQuestions.length === 0 && (
+                      <p className="py-2 text-sm text-gray-500">No checklist questions available.</p>
+                    )}
+                    {checklistQuestions.length > 0 && filteredExportChecklistQuestions.length === 0 && (
+                      <p className="py-2 text-sm text-gray-500">No matching questions found.</p>
+                    )}
+                  </div>
+                </div>
+              </details>
+              <details className="relative min-w-0">
+                <summary className="flex min-h-10 w-full cursor-pointer items-center justify-between gap-2 rounded-lg border border-gray-300 bg-white px-3 py-2 text-left text-sm text-gray-700 hover:border-blue-300 hover:bg-blue-50/40">
+                  Utilities{exportUtilityIds === null ? ' (all)' : ` (${exportUtilityIds.length} selected)`}
+                </summary>
+                <div className="absolute z-20 mt-1 w-80 rounded-lg border border-gray-200 bg-white p-3 shadow-lg">
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setExportUtilityIds(null);
+                        setExportUtilityColumnKeys(null);
+                      }}
+                      className="text-xs font-medium text-blue-700 hover:text-blue-900"
+                    >
+                      All utilities
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setExportUtilityIds([]);
+                        setExportUtilityColumnKeys([]);
+                      }}
+                      className="text-xs font-medium text-gray-600 hover:text-gray-900"
+                    >
+                      Clear selection
+                    </button>
+                  </div>
+                  <p className="mb-2 text-xs text-gray-500">
+                    Select specific utility forms to export only those utility columns.
+                  </p>
+                  <div className="relative mb-2">
+                    <MagnifyingGlassIcon className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+                    <input
+                      type="search"
+                      value={exportUtilitySearch}
+                      onChange={(e) => setExportUtilitySearch(e.target.value)}
+                      placeholder="Search utilities..."
+                      aria-label="Search utilities"
+                      className="w-full rounded-md border border-gray-300 py-2 pl-8 pr-3 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                    />
+                  </div>
+                  <div className="max-h-48 overflow-y-auto">
+                    {filteredExportUtilities.map((utility) => {
+                      const utilityId = String(utility.id);
+                      return (
+                        <label key={utility.id} className="flex items-start gap-2 py-1 text-sm text-gray-700">
+                          <input
+                            type="checkbox"
+                            checked={exportUtilityIds === null || exportUtilityIds.includes(utilityId)}
+                            onChange={(e) => {
+                              setExportUtilityIds((current) => {
+                                const selected = current === null
+                                  ? availableUtilityForms.map((item) => String(item.id))
+                                  : current;
+                                return e.target.checked
+                                  ? [...selected, utilityId]
+                                  : selected.filter((id) => id !== utilityId);
+                              });
+                              setExportUtilityColumnKeys(null);
+                            }}
+                            className="mt-0.5 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                          />
+                          <span>{utility.form_name}</span>
+                        </label>
+                      );
+                    })}
+                    {availableUtilityForms.length === 0 && (
+                      <p className="py-2 text-sm text-gray-500">No utility forms available.</p>
+                    )}
+                    {availableUtilityForms.length > 0 && filteredExportUtilities.length === 0 && (
+                      <p className="py-2 text-sm text-gray-500">No matching utilities found.</p>
+                    )}
+                  </div>
+                </div>
+              </details>
+              <details className="relative min-w-0">
+                <summary className="flex min-h-10 w-full cursor-pointer items-center justify-between gap-2 rounded-lg border border-gray-300 bg-white px-3 py-2 text-left text-sm text-gray-700 hover:border-blue-300 hover:bg-blue-50/40">
+                  Utility columns{exportUtilityColumnKeys === null ? ' (all)' : ` (${exportUtilityColumnKeys.length} selected)`}
+                </summary>
+                <div className="absolute z-20 mt-1 w-80 rounded-lg border border-gray-200 bg-white p-3 shadow-lg">
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setExportUtilityColumnKeys(null)}
+                      className="text-xs font-medium text-blue-700 hover:text-blue-900"
+                    >
+                      All columns
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setExportUtilityColumnKeys([])}
+                      className="text-xs font-medium text-gray-600 hover:text-gray-900"
+                    >
+                      Clear selection
+                    </button>
+                  </div>
+                  <p className="mb-2 text-xs text-gray-500">
+                    Select a utility column or individual fields within it.
+                  </p>
+                  <div className="relative mb-2">
+                    <MagnifyingGlassIcon className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+                    <input
+                      type="search"
+                      value={exportUtilityColumnSearch}
+                      onChange={(e) => setExportUtilityColumnSearch(e.target.value)}
+                      placeholder="Search utility columns..."
+                      aria-label="Search utility columns"
+                      className="w-full rounded-md border border-gray-300 py-2 pl-8 pr-3 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                    />
+                  </div>
+                  <div className="max-h-48 overflow-y-auto">
+                    {filteredExportUtilityColumnGroups.map((utility) => (
+                      <div key={utility.utilityId} className="border-b border-gray-100 py-1 last:border-0">
+                        <p className="py-1 text-xs font-bold uppercase text-gray-500">{utility.utilityName}</p>
+                        {utility.columns.map((column) => {
+                          const fieldKeys = column.fields.map((field) => field.key);
+                          const allFieldsSelected = exportUtilityColumnKeys === null
+                            || fieldKeys.every((key) => exportUtilityColumnKeys.includes(key));
+
+                          return (
+                            <div key={`${utility.utilityId}:${column.columnIndex}`} className="py-1">
+                              <label className="flex items-start gap-2 text-sm font-medium text-gray-700">
+                                <input
+                                  type="checkbox"
+                                  checked={allFieldsSelected}
+                                  onChange={(e) => {
+                                    const checked = e.target.checked;
+                                    setExportUtilityColumnKeys((current) => {
+                                      const selected = current === null
+                                        ? exportUtilityColumnOptions.map((item) => item.key)
+                                        : current;
+                                      return checked
+                                        ? [...new Set([...selected, ...fieldKeys])]
+                                        : selected.filter((key) => !fieldKeys.includes(key));
+                                    });
+                                  }}
+                                  className="mt-0.5 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                                />
+                                <span>{utility.utilityName} - {column.name}</span>
+                              </label>
+                              {column.fields.map((field) => (
+                                <label key={field.key} className="ml-6 flex items-start gap-2 py-1 text-sm text-gray-600">
+                                  <input
+                                    type="checkbox"
+                                    checked={exportUtilityColumnKeys === null || exportUtilityColumnKeys.includes(field.key)}
+                                    onChange={(e) => {
+                                      const checked = e.target.checked;
+                                      setExportUtilityColumnKeys((current) => {
+                                        const selected = current === null
+                                          ? exportUtilityColumnOptions.map((item) => item.key)
+                                          : current;
+                                        return checked
+                                          ? [...selected, field.key]
+                                          : selected.filter((key) => key !== field.key);
+                                      });
+                                    }}
+                                    className="mt-0.5 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                                  />
+                                  <span>{field.name}</span>
+                                </label>
+                              ))}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ))}
+                    {exportUtilityColumnOptions.length === 0 && (
+                      <p className="py-2 text-sm text-gray-500">
+                        {exportUtilityIds?.length === 0
+                          ? 'Select at least one utility form first.'
+                          : 'No utility columns or fields available.'}
+                      </p>
+                    )}
+                    {exportUtilityColumnOptions.length > 0 && filteredExportUtilityColumnGroups.length === 0 && (
+                      <p className="py-2 text-sm text-gray-500">No matching utility columns or fields found.</p>
+                    )}
+                  </div>
+                </div>
+              </details>
+              </div>
+            </div>
           </div>
         </div>
+
+        <EstablishmentImportModal
+          isOpen={importModalOpen}
+          onClose={() => setImportModalOpen(false)}
+          onImported={(count) => {
+            showSuccess('Import complete', `${count} establishments imported successfully.`);
+            Inertia.reload({ only: ['establishments'] });
+          }}
+        />
+
+        {certificateWarning && (
+          <div className="fixed inset-0 z-[60] flex items-center justify-center bg-gray-900/60 px-4 py-8">
+            <button
+              type="button"
+              className="fixed inset-0"
+              aria-label="Close certificate warning"
+              onClick={() => setCertificateWarning(null)}
+            />
+            <div
+              className="relative w-full max-w-md rounded-xl bg-white p-6 shadow-2xl"
+              role="alertdialog"
+              aria-modal="true"
+              aria-labelledby="certificate-warning-title"
+              aria-describedby="certificate-warning-description"
+            >
+              <div className="flex items-start gap-4">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-amber-100">
+                  <ExclamationTriangleIcon className="h-6 w-6 text-amber-600" />
+                </div>
+                <div>
+                  <h3 id="certificate-warning-title" className="text-lg font-semibold text-gray-900">
+                    Current-year certificate already exists
+                  </h3>
+                  <p id="certificate-warning-description" className="mt-2 text-sm leading-6 text-gray-600">
+                    This establishment has a {certificateWarning.year} certificate. Do you want to proceed and generate another one?
+                  </p>
+                </div>
+              </div>
+              <div className="mt-6 flex justify-end gap-3">
+                <button
+                  type="button"
+                  onClick={() => setCertificateWarning(null)}
+                  className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
+                >
+                  No, cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const establishment = certificateWarning.establishment;
+                    setCertificateWarning(null);
+                    handleGenerateCertificate(establishment);
+                  }}
+                  className="rounded-lg bg-amber-600 px-4 py-2 text-sm font-medium text-white hover:bg-amber-700"
+                >
+                  Yes, proceed
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {templateModalOpen && (
+          <div className="fixed inset-0 z-50 overflow-y-auto">
+            <div className="flex min-h-screen items-center justify-center px-4 py-8">
+              <button
+                type="button"
+                className="fixed inset-0 bg-gray-900/50"
+                aria-label="Close template settings"
+                onClick={() => setTemplateModalOpen(false)}
+              />
+              <div className="relative w-full max-w-xl rounded-xl bg-white p-6 shadow-2xl">
+                <div className="mb-4 flex items-start justify-between">
+                  <div>
+                    <h3 className="text-lg font-semibold text-gray-900">Clearance Certificate Template</h3>
+                    <p className="mt-1 text-sm text-gray-600">
+                      Active template: {hasCustomTemplate ? 'Uploaded custom DOCX' : 'Bundled default DOCX'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setTemplateModalOpen(false)}
+                    className="text-gray-500 hover:text-gray-700"
+                    aria-label="Close"
+                  >
+                    <XMarkIcon className="h-5 w-5" />
+                  </button>
+                </div>
+
+                <p className="mb-3 text-sm text-gray-700">
+                  Upload a DOCX based on your certificate design. Keep all of these exact placeholders in the document;
+                  they are filled with establishment and renewal details when a certificate is generated.
+                </p>
+                <p className="mb-3 text-xs text-gray-500">
+                  LibreOffice must be installed on the server to preserve the DOCX layout in previews and generated PDFs.
+                </p>
+                <p className="mb-3 text-xs text-gray-500">
+                  Previously issued PDFs do not change. Preview below shows the active template with sample details.
+                </p>
+                <a
+                  href="/admin/clearance-template/preview"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="mb-4 inline-flex items-center gap-2 rounded-lg border border-indigo-200 px-3 py-2 text-sm font-medium text-indigo-700 hover:bg-indigo-50"
+                >
+                  <DocumentArrowDownIcon className="h-4 w-4" />
+                  Preview active template
+                </a>
+                <div className="mb-4 rounded-lg bg-gray-50 p-3 font-mono text-xs leading-6 text-gray-700">
+                  {[
+                    'clearance_number',
+                    'establishment_name',
+                    'business_type_name',
+                    'proponent',
+                    'address',
+                    'expires_at',
+                    'issue_day',
+                    'issue_month',
+                    'issue_year',
+                    'issued_at'
+                  ].map((variable) => (
+                    <span key={variable} className="mr-3 inline-block">{`\${${variable}}`}</span>
+                  ))}
+                </div>
+
+                <form onSubmit={handleTemplateUpload}>
+                  <input
+                    type="file"
+                    accept=".docx"
+                    onChange={(event) => setTemplateFile(event.target.files?.[0] || null)}
+                    className="block w-full text-sm text-gray-700 file:mr-3 file:rounded-md file:border-0 file:bg-indigo-50 file:px-3 file:py-2 file:text-sm file:font-medium file:text-indigo-700"
+                  />
+                  <p className="mt-1 text-xs text-gray-500">DOCX only, maximum 10 MB.</p>
+                  <div className="mt-6 flex flex-wrap justify-end gap-2">
+                    {hasCustomTemplate && (
+                      <button
+                        type="button"
+                        onClick={handleResetTemplate}
+                        disabled={isSavingTemplate}
+                        className="mr-auto rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+                      >
+                        Restore default
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setTemplateModalOpen(false)}
+                      className="rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-700 hover:bg-gray-50"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={!templateFile || isSavingTemplate}
+                      className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+                    >
+                      {isSavingTemplate ? 'Saving...' : 'Upload template'}
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Modal */}
         <EstablishmentModal 
@@ -1155,6 +2045,26 @@ export default function Index({ auth, businessTypes = [] }) {
                       </td>
                       <td className="px-2 py-2 whitespace-nowrap">
                         <div className="flex items-center space-x-1">
+                          <button
+                            onClick={() => handleIssueCertificate(est)}
+                            disabled={issuingCertificateId === est.id || checkingCertificateId === est.id}
+                            className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-indigo-700 rounded hover:bg-indigo-50 disabled:opacity-50"
+                            title="Generate and download a renewed environmental clearance"
+                          >
+                            <DocumentArrowDownIcon className="h-3.5 w-3.5" />
+                            {checkingCertificateId === est.id ? 'Checking...' : issuingCertificateId === est.id ? 'Issuing...' : 'Generate'}
+                          </button>
+
+                          <Link
+                            href={`/admin/establishments/${est.id}/certificates`}
+                            className="inline-flex items-center gap-1 px-1.5 py-1 text-xs font-medium text-indigo-600 rounded hover:bg-indigo-50"
+                            title="View generated certificates"
+                            aria-label={`View generated certificates for ${est.name}`}
+                          >
+                            <DocumentTextIcon className="h-3.5 w-3.5" />
+                            Certificates
+                          </Link>
+
                           {/* View */}
                           <button
                             onClick={() => handleViewInspectionHistory(est)}

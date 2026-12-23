@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import Dropdown from '@/Components/Dropdown';
 import NavLink from '@/Components/NavLink';
+import EmailVerificationSuccessModal from '@/Components/EmailVerificationSuccessModal';
 
 import {
     HomeIcon,
@@ -18,7 +19,8 @@ import {
     UserIcon,
     DocumentTextIcon,
     RectangleStackIcon,
-    BuildingOfficeIcon
+    BuildingOfficeIcon,
+    FolderIcon
 } from '@heroicons/react/24/outline';
 import Inspection from '@/Pages/Admin/Inspection';
 
@@ -99,6 +101,18 @@ export default function Authenticated({ user, header, children }) {
                             </NavLink>
                         </li>
 
+                           <li>
+                            <NavLink
+                                href={route('admin.certificates.archive')}
+                                className="flex items-center gap-3 px-4 py-3 rounded-lg
+                                           text-gray-700 hover:bg-blue-50 hover:text-blue-600
+                                           transition font-medium"
+                            >
+                                <FolderIcon className="w-5 h-5" />
+                                Certificate Archive
+                            </NavLink>
+                        </li>
+
                       
 
                         {/* SECTION LABEL */}
@@ -157,6 +171,8 @@ export default function Authenticated({ user, header, children }) {
                                 Comprehensive Data Reports
                             </NavLink>
                         </li>
+
+                     
 
                     </ul>
                 </nav>
@@ -422,6 +438,7 @@ export default function Authenticated({ user, header, children }) {
                     {children}
                 </main>
             </div>
+            <EmailVerificationSuccessModal />
         </div>
     );
 }

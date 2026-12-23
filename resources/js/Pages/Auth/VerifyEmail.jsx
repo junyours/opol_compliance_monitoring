@@ -34,8 +34,7 @@ export default function VerifyEmail({ status }) {
                     </div>
                     <h2 className="text-2xl font-bold text-gray-900 mb-2">Verify Your Email</h2>
                     <p className="text-sm text-gray-600 leading-relaxed">
-                        Thanks for signing up! Before getting started, could you verify your email address by clicking on the
-                        link we just emailed to you? If you didn't receive the email, we will gladly send you another.
+                        Verify your email to secure your account. If you don't have a verification link, request one below.
                     </p>
                 </div>
 
@@ -61,16 +60,21 @@ export default function VerifyEmail({ status }) {
                         <div className="w-12 h-12 bg-white rounded-full flex items-center justify-center mx-auto mb-4 shadow-md">
                             <ShieldCheckIcon className="w-6 h-6 text-purple-600" />
                         </div>
-                        <h3 className="text-lg font-semibold text-gray-900 mb-2">Check Your Inbox</h3>
+                        <h3 className="text-lg font-semibold text-gray-900 mb-2">
+                            {status === 'verification-link-sent' ? 'Check Your Inbox' : 'Verify Your Email'}
+                        </h3>
                         <p className="text-sm text-gray-600 mb-4">
-                            We've sent a verification email to your registered email address. 
-                            Please check your inbox and click the verification link to complete your registration.
+                            {status === 'verification-link-sent'
+                                ? "We've sent a verification email to your registered address. Check your inbox and click the link to verify your account."
+                                : 'Request a verification email below, then check your inbox and click the link to verify your account.'}
                         </p>
                         
                         <div className="bg-white rounded-lg p-4 border border-purple-200">
                             <div className="flex items-center text-sm text-gray-700">
-                                <CheckCircleIcon className="w-5 h-5 text-green-500 mr-2 flex-shrink-0" />
-                                <span className="font-medium">Verification Link Sent!</span>
+                                <EnvelopeIcon className="w-5 h-5 text-purple-600 mr-2 flex-shrink-0" />
+                                <span className="font-medium">
+                                    {status === 'verification-link-sent' ? 'Verification link sent' : 'Request a verification link below'}
+                                </span>
                             </div>
                         </div>
                     </div>

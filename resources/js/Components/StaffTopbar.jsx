@@ -3,24 +3,18 @@ import { usePage, router } from '@inertiajs/react';
 import { Inertia } from '@inertiajs/inertia';
 import {
     BellIcon,
-    Cog6ToothIcon,
     Bars3Icon,
     ArrowRightOnRectangleIcon,
-    SunIcon,
-    MoonIcon,
     ChevronDownIcon,
     ClockIcon,
     CalendarIcon,
     XMarkIcon
 } from '@heroicons/react/24/outline';
-import { useDarkMode } from '../Context/DarkModeContext';
 
 export default function StaffTopbar({ onMenuClick }) {
     const { auth, notifications } = usePage().props;
     const [showUserMenu, setShowUserMenu] = useState(false);
-    const [showSettingsMenu, setShowSettingsMenu] = useState(false);
     const [showNotifications, setShowNotifications] = useState(false);
-    const { darkMode, toggleDarkMode } = useDarkMode();
     const [isDismissing, setIsDismissing] = useState(false);
 
     const handleLogout = () => {
@@ -54,9 +48,6 @@ export default function StaffTopbar({ onMenuClick }) {
             if (showUserMenu && !event.target.closest('.user-menu-container')) {
                 setShowUserMenu(false);
             }
-            if (showSettingsMenu && !event.target.closest('.settings-menu-container')) {
-                setShowSettingsMenu(false);
-            }
             if (showNotifications && !event.target.closest('.notifications-container')) {
                 setShowNotifications(false);
             }
@@ -64,7 +55,7 @@ export default function StaffTopbar({ onMenuClick }) {
 
         document.addEventListener('click', handleClickOutside);
         return () => document.removeEventListener('click', handleClickOutside);
-    }, [showUserMenu, showSettingsMenu, showNotifications]);
+    }, [showUserMenu, showNotifications]);
 
     return (
         <header className="bg-white dark:bg-gray-800 shadow-sm border-b border-gray-200 dark:border-gray-700 transition-colors duration-200">
@@ -187,44 +178,6 @@ export default function StaffTopbar({ onMenuClick }) {
                             )}
                         </div>
 
-
-                        {/* Settings */}
-                        <div className="relative settings-menu-container">
-                            <button
-                                onClick={() => setShowSettingsMenu(!showSettingsMenu)}
-                                className="p-2 rounded-full text-gray-400 dark:text-gray-300 hover:text-gray-500 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 transition-colors duration-200"
-                            >
-                                <Cog6ToothIcon className="h-6 w-6" />
-                            </button>
-
-                            {/* Settings Dropdown */}
-                            {showSettingsMenu && (
-                                <div className="absolute right-0 mt-2 w-48 bg-white dark:bg-gray-800 rounded-lg shadow-lg border border-gray-200 dark:border-gray-700 py-1 z-50">
-                                    <div className="px-4 py-2 border-b border-gray-100 dark:border-gray-700">
-                                        <p className="text-sm font-medium text-gray-900 dark:text-white">Settings</p>
-                                    </div>
-                                    
-                                    <div className="py-1">
-                                        <button
-                                            onClick={toggleDarkMode}
-                                            className="flex items-center w-full px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors duration-200"
-                                        >
-                                            {darkMode ? (
-                                                <>
-                                                    <SunIcon className="mr-3 h-5 w-5 text-gray-400 dark:text-gray-500" />
-                                                    Light Mode
-                                                </>
-                                            ) : (
-                                                <>
-                                                    <MoonIcon className="mr-3 h-5 w-5 text-gray-400" />
-                                                    Dark Mode
-                                                </>
-                                            )}
-                                        </button>
-                                    </div>
-                                </div>
-                            )}
-                        </div>
 
                         {/* User dropdown */}
                         <div className="relative user-menu-container">

@@ -100,13 +100,16 @@ export default function EstablishmentModal({ isOpen, onClose, businessTypes = []
 
   const handleChange = (e) => {
     const { name, value } = e.target;
-    setForm({ ...form, [name]: value });
+    const normalizedValue = ['name', 'proponent', 'address', 'email'].includes(name)
+      ? value.toUpperCase()
+      : value;
+    setForm({ ...form, [name]: normalizedValue });
 
     // Real-time validation for contact number
     if (name === 'contact_number') {
-      if (value === '') {
+      if (normalizedValue === '') {
         setFieldValidation(prev => ({ ...prev, contact_number: '' }));
-      } else if (/^[0-9]{11}$/.test(value)) {
+      } else if (/^[0-9]{11}$/.test(normalizedValue)) {
         setFieldValidation(prev => ({ ...prev, contact_number: 'valid' }));
       } else {
         setFieldValidation(prev => ({ ...prev, contact_number: 'invalid' }));
@@ -115,7 +118,7 @@ export default function EstablishmentModal({ isOpen, onClose, businessTypes = []
 
     // Real-time validation for duplicate name + business type
     if (name === 'name' || name === 'type_of_business_id') {
-      checkDuplicateValidation(name, value);
+      checkDuplicateValidation(name, normalizedValue);
     }
   };
 
@@ -128,15 +131,16 @@ export default function EstablishmentModal({ isOpen, onClose, businessTypes = []
   };
 
   const handleBarangaySearchChange = (e) => {
-    const value = e.target.value;
+    const value = e.target.value.toUpperCase();
     setBarangaySearch(value);
     setShowBarangayDropdown(true);
     setForm({ ...form, Barangay: value });
   };
 
   const handleBarangaySelect = (barangay) => {
-    setForm({ ...form, Barangay: barangay });
-    setBarangaySearch(barangay);
+    const normalizedBarangay = barangay.toUpperCase();
+    setForm({ ...form, Barangay: normalizedBarangay });
+    setBarangaySearch(normalizedBarangay);
     setShowBarangayDropdown(false);
   };
 
@@ -231,12 +235,20 @@ export default function EstablishmentModal({ isOpen, onClose, businessTypes = []
 
   const handleSubmit = (e) => {
     e.preventDefault();
+    const submissionForm = {
+      ...form,
+      name: form.name.toUpperCase(),
+      proponent: form.proponent.toUpperCase(),
+      address: form.address.toUpperCase(),
+      email: form.email.toUpperCase(),
+      Barangay: form.Barangay.toUpperCase(),
+    };
 
     // Clear previous errors
     setErrors({});
 
     // Debug logging
-    console.log('Form data being submitted:', form);
+    console.log('Form data being submitted:', submissionForm);
     console.log('Editing establishment ID:', editingEstablishment?.id);
     console.log('Route prefix:', routePrefix);
 
@@ -292,7 +304,7 @@ export default function EstablishmentModal({ isOpen, onClose, businessTypes = []
 
     if (editingEstablishment) {
       // Update existing establishment
-      Inertia.put(`${routePrefix}/establishments/${editingEstablishment.id}`, form, {
+      Inertia.put(`${routePrefix}/establishments/${editingEstablishment.id}`, submissionForm, {
         onSuccess: (page) => {
           console.log('Update successful:', page);
           setForm(initialForm);
@@ -313,7 +325,7 @@ export default function EstablishmentModal({ isOpen, onClose, businessTypes = []
       });
     } else {
       // Create new establishment
-      Inertia.post(`${routePrefix}/establishments`, form, {
+      Inertia.post(`${routePrefix}/establishments`, submissionForm, {
         onSuccess: (page) => {
           console.log('Create successful:', page);
           setForm(initialForm);

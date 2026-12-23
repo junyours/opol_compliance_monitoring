@@ -149,20 +149,6 @@ export default function ResetPassword({ token, email }) {
                     </div>
                 </form>
 
-                {/* Success Notice */}
-                <div className="mt-8 text-center">
-                    <div className="text-sm text-gray-600">
-                        Password successfully reset!{' '}
-                        <a 
-                            href={route('login')} 
-                            className="font-medium text-green-600 hover:text-green-500 transition-colors duration-200"
-                        >
-                            Sign in with your new password
-                        </a>
-                    </div>
-                </div>
-
-                {/* Security Notice */}
                 <div className="mt-6 p-4 bg-green-50 border border-green-200 rounded-lg">
                     <div className="flex items-start">
                         <div className="w-5 h-5 bg-green-500 rounded-full flex items-center justify-center mr-3 flex-shrink-0 mt-0.5">
@@ -171,9 +157,9 @@ export default function ResetPassword({ token, email }) {
                             </svg>
                         </div>
                         <div className="text-sm text-green-800">
-                            <p className="font-medium mb-1">Password Updated Successfully</p>
+                            <p className="font-medium mb-1">Choose a secure password</p>
                             <p className="text-xs">
-                                Your password has been reset successfully. You can now use your new password to sign in to your account.
+                                After resetting your password, you can sign in with your new credentials.
                             </p>
                         </div>
                     </div>
