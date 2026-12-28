@@ -81,11 +81,38 @@ class ClearanceCertificateTest extends TestCase
             $table->foreignId('issued_by')->nullable()->constrained('users')->nullOnDelete();
             $table->timestamps();
         });
+
+        Schema::create('renewal_cases', function (Blueprint $table) {
+            $table->id();
+            $table->foreignId('establishment_id')->constrained()->cascadeOnDelete();
+            $table->unsignedSmallInteger('renewal_year');
+            $table->foreignId('created_by')->nullable()->constrained('users')->nullOnDelete();
+            $table->timestamps();
+            $table->unique(['establishment_id', 'renewal_year']);
+        });
+
+        Schema::create('renewal_requirements', function (Blueprint $table) {
+            $table->id();
+            $table->foreignId('renewal_case_id')->constrained()->cascadeOnDelete();
+            $table->string('type', 20);
+            $table->string('name')->nullable();
+            $table->string('status', 20)->default('not_started');
+            $table->date('due_at')->nullable();
+            $table->timestamp('submitted_at')->nullable();
+            $table->timestamp('reviewed_at')->nullable();
+            $table->text('notes')->nullable();
+            $table->string('document_path')->nullable();
+            $table->string('document_name')->nullable();
+            $table->foreignId('updated_by')->nullable()->constrained('users')->nullOnDelete();
+            $table->timestamps();
+        });
     }
 
     protected function tearDown(): void
     {
         Carbon::setTestNow();
+        Schema::dropIfExists('renewal_requirements');
+        Schema::dropIfExists('renewal_cases');
         Schema::dropIfExists('clearance_certificates');
         Schema::dropIfExists('clearance_certificate_sequences');
         Schema::dropIfExists('establishments');
@@ -93,6 +120,58 @@ class ClearanceCertificateTest extends TestCase
         Schema::dropIfExists('users');
 
         parent::tearDown();
+    }
+
+    public function test_admin_can_monitor_renewals_by_business_type_for_the_selected_year(): void
+    {
+        $admin = User::factory()->create(['role' => 'admin']);
+        $businessType = BusinessType::create([
+            'name' => 'Restaurant',
+            'is_active' => true,
+        ]);
+        $renewed = Establishment::create([
+            'name' => 'A Renewed Cafe',
+            'address' => '1 Main Street',
+            'type_of_business_id' => $businessType->id,
+        ]);
+        $notRenewed = Establishment::create([
+            'name' => 'B Cafe',
+            'address' => '2 Main Street',
+            'type_of_business_id' => $businessType->id,
+        ]);
+
+        foreach ([
+            [$renewed, '2026-02-10 09:00:00', '2026-0001'],
+            [$notRenewed, '2025-02-10 09:00:00', '2025-0001'],
+        ] as [$establishment, $issuedAt, $clearanceNumber]) {
+            ClearanceCertificate::create([
+                'establishment_id' => $establishment->id,
+                'clearance_number' => $clearanceNumber,
+                'establishment_name' => $establishment->name,
+                'business_type_name' => 'Restaurant',
+                'proponent' => 'Business Owner',
+                'address' => $establishment->address,
+                'issued_at' => $issuedAt,
+                'expires_at' => substr($issuedAt, 0, 4) . '-12-31',
+                'pdf_path' => 'clearance-certificates/' . $clearanceNumber . '.pdf',
+            ]);
+        }
+
+        $this->actingAs($admin)
+            ->get(route('admin.renewal-monitoring.index', ['year' => 2026]))
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->component('Admin/RenewalMonitoring')
+                ->where('filters.year', 2026)
+                ->where('summary.total_establishments', 2)
+                ->where('summary.renewed', 1)
+                ->where('summary.not_renewed', 1)
+                ->has('businessTypes', 1)
+                ->where('businessTypes.0.name', 'Restaurant')
+                ->where('businessTypes.0.renewed', 1)
+                ->where('businessTypes.0.not_renewed', 1)
+                ->where('businessTypes.0.establishments.0.renewed', true)
+                ->where('businessTypes.0.establishments.1.renewed', false));
     }
 
     public function test_it_generates_yearly_numbered_pdf_clearances_and_keeps_history(): void

@@ -15,6 +15,7 @@ use App\Http\Controllers\InspectionCategoryController;
 use App\Http\Controllers\EstablishmentController;
 use App\Http\Controllers\EstablishmentChecklistExportController;
 use App\Http\Controllers\ClearanceCertificateController;
+use App\Http\Controllers\RenewalMonitoringController;
 use App\Http\Controllers\ClearanceTemplateController;
 use App\Http\Controllers\EstablishmentImportController;
 use App\Http\Controllers\BusinessTypeController;
@@ -181,6 +182,12 @@ Route::middleware(['auth', 'admin'])->prefix('admin')->name('admin.')->group(fun
     
     // Establishment Monitoring
     Route::get('/monitoring', [InspectionResultController::class, 'monitoring'])->name('monitoring.index');
+    Route::get('/renewal-monitoring', [RenewalMonitoringController::class, 'index'])->name('renewal-monitoring.index');
+    Route::post('/renewal-cases', [RenewalMonitoringController::class, 'store'])->name('renewal-cases.store');
+    Route::get('/renewal-cases/{renewalCase}', [RenewalMonitoringController::class, 'show'])->name('renewal-cases.show');
+    Route::post('/renewal-cases/{renewalCase}/requirements', [RenewalMonitoringController::class, 'storeRequirement'])->name('renewal-cases.requirements.store');
+    Route::put('/renewal-requirements/{renewalRequirement}', [RenewalMonitoringController::class, 'updateRequirement'])->name('renewal-requirements.update');
+    Route::get('/renewal-requirements/{renewalRequirement}/document', [RenewalMonitoringController::class, 'downloadDocument'])->name('renewal-requirements.document');
 
     // Penalty routes
     Route::post('/penalties/upload-document', [PenaltyController::class, 'uploadDocument'])->name('penalties.upload-document');

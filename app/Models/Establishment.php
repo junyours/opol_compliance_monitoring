@@ -45,4 +45,9 @@ class Establishment extends Model
     {
         return $this->hasMany(ClearanceCertificate::class);
     }
+
+    public function renewalCases(): HasMany
+    {
+        return $this->hasMany(RenewalCase::class);
+    }
 }
