@@ -19,6 +19,15 @@ const statusLabels = {
     not_applicable: 'Not applicable',
 };
 
+function formatFee(value) {
+    if (value === null || value === undefined) return 'Not recorded';
+
+    return new Intl.NumberFormat('en-PH', {
+        style: 'currency',
+        currency: 'PHP',
+    }).format(Number(value));
+}
+
 function RequirementEditor({ requirement, statuses }) {
     const form = useForm({
         status: requirement.status,
@@ -135,6 +144,9 @@ export default function RenewalCase({ auth, renewalCase, requirementStatuses, cu
     const [checkingCertificate, setCheckingCertificate] = useState(false);
     const [issuingCertificate, setIssuingCertificate] = useState(false);
     const [certificateWarning, setCertificateWarning] = useState(null);
+    const [certificateFeeModalOpen, setCertificateFeeModalOpen] = useState(false);
+    const [certificateFee, setCertificateFee] = useState('');
+    const [certificateFeeError, setCertificateFeeError] = useState('');
     const { showSuccess, showError } = useNotification();
     const existingTypes = new Set(
         renewalCase.requirements
@@ -178,7 +190,7 @@ export default function RenewalCase({ auth, renewalCase, requirementStatuses, cu
         )));
     };
 
-    const generateClearance = async () => {
+    const generateClearance = async (fee) => {
         let csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content');
         setIssuingCertificate(true);
 
@@ -210,8 +222,10 @@ export default function RenewalCase({ auth, renewalCase, requirementStatuses, cu
                 {
                     method: 'POST',
                     credentials: 'same-origin',
+                    body: JSON.stringify({ certificate_fee: fee }),
                     headers: {
-                        Accept: 'application/json, application/pdf',
+                        Accept: 'application/json, application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                        'Content-Type': 'application/json',
                         'X-CSRF-TOKEN': token,
                         'X-Requested-With': 'XMLHttpRequest',
                     },
@@ -231,6 +245,10 @@ export default function RenewalCase({ auth, renewalCase, requirementStatuses, cu
 
             if (!response.ok) {
                 const data = await response.json();
+                if (data.errors?.certificate_fee?.length) {
+                    setCertificateFeeError(data.errors.certificate_fee[0]);
+                    return;
+                }
                 const validationMessages = Object.values(data.errors || {}).flat();
                 showError(
                     'Unable to issue clearance',
@@ -239,11 +257,11 @@ export default function RenewalCase({ auth, renewalCase, requirementStatuses, cu
                 return;
             }
 
-            const pdf = await response.blob();
+            const docx = await response.blob();
             const disposition = response.headers.get('Content-Disposition') || '';
             const filename = disposition.match(/filename="?([^";]+)"?/i)?.[1]
-                || 'environmental-clearance.pdf';
-            const downloadUrl = URL.createObjectURL(pdf);
+                || 'environmental-clearance.docx';
+            const downloadUrl = URL.createObjectURL(docx);
             const downloadLink = document.createElement('a');
             downloadLink.href = downloadUrl;
             downloadLink.download = filename;
@@ -253,6 +271,9 @@ export default function RenewalCase({ auth, renewalCase, requirementStatuses, cu
             window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
 
             showSuccess('Clearance issued', `${filename} was generated and saved to certificate history.`);
+            setCertificateFeeModalOpen(false);
+            setCertificateFee('');
+            setCertificateFeeError('');
             router.reload({ only: ['renewalCase'] });
         } catch (error) {
             showError('Error', error.message || 'Failed to generate the environmental clearance.');
@@ -280,9 +301,9 @@ export default function RenewalCase({ auth, renewalCase, requirementStatuses, cu
                 return;
             }
 
-            if (window.confirm(`Generate a new environmental clearance for ${establishment.name}?`)) {
-                await generateClearance();
-            }
+            setCertificateFee('');
+            setCertificateFeeError('');
+            setCertificateFeeModalOpen(true);
         } catch (error) {
             showError('Error', error.message || 'Unable to check the establishment certificate history.');
         } finally {
@@ -325,9 +346,14 @@ export default function RenewalCase({ auth, renewalCase, requirementStatuses, cu
                     <div>
                         <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Annual clearance</p>
                         {renewalCase.certificate ? (
-                            <p className="mt-1 text-sm font-semibold text-emerald-700">
-                                Issued {renewalCase.certificate.clearance_number}
-                            </p>
+                            <>
+                                <p className="mt-1 text-sm font-semibold text-emerald-700">
+                                    Issued {renewalCase.certificate.clearance_number}
+                                </p>
+                                <p className="mt-1 text-sm text-slate-600">
+                                    Certificate fee: {formatFee(renewalCase.certificate.certificate_fee)}
+                                </p>
+                            </>
                         ) : (
                             <p className="mt-1 text-sm text-slate-600">
                                 Not issued yet. Requirements can be tracked independently of certificate issuance.
@@ -515,7 +541,9 @@ export default function RenewalCase({ auth, renewalCase, requirementStatuses, cu
                                 type="button"
                                 onClick={() => {
                                     setCertificateWarning(null);
-                                    generateClearance();
+                                    setCertificateFee('');
+                                    setCertificateFeeError('');
+                                    setCertificateFeeModalOpen(true);
                                 }}
                                 className="rounded-lg bg-amber-600 px-4 py-2 text-sm font-medium text-white hover:bg-amber-700"
                             >
@@ -523,6 +551,74 @@ export default function RenewalCase({ auth, renewalCase, requirementStatuses, cu
                             </button>
                         </div>
                     </div>
+                </div>
+            )}
+            {certificateFeeModalOpen && (
+                <div className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/60 px-4 py-8">
+                    <button
+                        type="button"
+                        className="fixed inset-0"
+                        aria-label="Close certificate fee dialog"
+                        onClick={() => {
+                            if (!issuingCertificate) setCertificateFeeModalOpen(false);
+                        }}
+                    />
+                    <form
+                        onSubmit={(event) => {
+                            event.preventDefault();
+                            generateClearance(certificateFee);
+                        }}
+                        className="relative w-full max-w-md rounded-xl bg-white p-6 shadow-2xl"
+                        role="dialog"
+                        aria-modal="true"
+                        aria-labelledby="renewal-certificate-fee-title"
+                    >
+                        <h3 id="renewal-certificate-fee-title" className="text-lg font-semibold text-slate-900">
+                            Enter certificate fee
+                        </h3>
+                        <p className="mt-2 text-sm text-slate-600">{establishment.name}</p>
+                        <p className="mt-1 text-xs text-slate-500">
+                            Enter the amount in Philippine pesos. It will be saved in certificate history only.
+                        </p>
+                        <label className="mt-5 block text-sm font-medium text-slate-700">
+                            Certificate fee (PHP)
+                            <input
+                                type="number"
+                                min="0"
+                                max="99999999.99"
+                                step="0.01"
+                                required
+                                autoFocus
+                                value={certificateFee}
+                                onChange={(event) => {
+                                    setCertificateFee(event.target.value);
+                                    setCertificateFeeError('');
+                                }}
+                                aria-invalid={Boolean(certificateFeeError)}
+                                className="mt-1 block w-full rounded-lg border-slate-300 shadow-sm focus:border-indigo-600 focus:ring-indigo-600"
+                            />
+                        </label>
+                        {certificateFeeError && (
+                            <p className="mt-2 text-sm text-red-600" role="alert">{certificateFeeError}</p>
+                        )}
+                        <div className="mt-6 flex justify-end gap-3">
+                            <button
+                                type="button"
+                                disabled={issuingCertificate}
+                                onClick={() => setCertificateFeeModalOpen(false)}
+                                className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                type="submit"
+                                disabled={issuingCertificate || certificateFee === ''}
+                                className="rounded-lg bg-indigo-700 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-800 disabled:opacity-50"
+                            >
+                                {issuingCertificate ? 'Generating...' : 'Generate certificate'}
+                            </button>
+                        </div>
+                    </form>
                 </div>
             )}
         </AuthenticatedLayout>

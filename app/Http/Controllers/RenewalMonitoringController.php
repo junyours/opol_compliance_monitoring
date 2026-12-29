@@ -205,7 +205,7 @@ class RenewalMonitoringController extends Controller
             ->where('establishment_id', $renewalCase->establishment_id)
             ->whereYear('issued_at', $renewalCase->renewal_year)
             ->orderByDesc('issued_at')
-            ->first(['id', 'clearance_number', 'issued_at']);
+            ->first(['id', 'clearance_number', 'certificate_fee', 'issued_at']);
 
         return Inertia::render('Admin/RenewalCase', [
             'currentYear' => now()->year,

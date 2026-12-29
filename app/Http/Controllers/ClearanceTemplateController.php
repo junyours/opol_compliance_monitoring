@@ -2,7 +2,7 @@
 
 namespace App\Http\Controllers;
 
-use App\Services\ClearanceCertificatePdfRenderer;
+use App\Services\ClearanceCertificateDocxGenerator;
 use App\Services\ClearanceTemplateManager;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
@@ -15,11 +15,11 @@ use Throwable;
 
 class ClearanceTemplateController extends Controller
 {
-    public function preview(ClearanceCertificatePdfRenderer $pdfRenderer)
+    public function sample(ClearanceCertificateDocxGenerator $docxGenerator)
     {
         $issuedAt = now();
         $expiresAt = Carbon::create($issuedAt->year, 12, 31, 0, 0, 0, config('app.timezone'));
-        $pdf = $pdfRenderer->render([
+        $docx = $docxGenerator->generate([
             'clearance_number' => $issuedAt->format('Y').'-0001',
             'establishment_name' => 'SAMPLE ESTABLISHMENT',
             'business_type_name' => 'SAMPLE LINE OF BUSINESS',
@@ -32,9 +32,9 @@ class ClearanceTemplateController extends Controller
             'expires_at' => $expiresAt->format('F j, Y'),
         ]);
 
-        return response($pdf, 200, [
-            'Content-Type' => 'application/pdf',
-            'Content-Disposition' => 'inline; filename="clearance-template-preview.pdf"',
+        return response($docx, 200, [
+            'Content-Type' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            'Content-Disposition' => 'attachment; filename="clearance-template-sample.docx"',
             'Cache-Control' => 'no-store, no-cache, must-revalidate',
             'Pragma' => 'no-cache',
         ]);

@@ -65,6 +65,9 @@ export default function Index({
   const [issuingCertificateId, setIssuingCertificateId] = useState(null);
   const [checkingCertificateId, setCheckingCertificateId] = useState(null);
   const [certificateWarning, setCertificateWarning] = useState(null);
+  const [certificateFeeTarget, setCertificateFeeTarget] = useState(null);
+  const [certificateFee, setCertificateFee] = useState('');
+  const [certificateFeeError, setCertificateFeeError] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
   const itemsPerPage = 10;
 
@@ -142,7 +145,7 @@ export default function Index({
     }
   };
 
-  const handleGenerateCertificate = async (establishment) => {
+  const handleGenerateCertificate = async (establishment, fee) => {
     let csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content');
 
     setIssuingCertificateId(establishment.id);
@@ -170,11 +173,13 @@ export default function Index({
         document.querySelector('meta[name="csrf-token"]')?.setAttribute('content', tokenData.token);
         return tokenData.token;
       };
-      const requestClearancePdf = (token) => fetch(`/admin/establishments/${establishment.id}/clearance-certificates`, {
+      const requestClearanceDocx = (token) => fetch(`/admin/establishments/${establishment.id}/clearance-certificates`, {
         method: 'POST',
         credentials: 'same-origin',
+        body: JSON.stringify({ certificate_fee: fee }),
         headers: {
-          'Accept': 'application/json, application/pdf',
+          'Accept': 'application/json, application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          'Content-Type': 'application/json',
           'X-CSRF-TOKEN': token,
           'X-Requested-With': 'XMLHttpRequest'
         }
@@ -183,10 +188,10 @@ export default function Index({
         csrfToken = await refreshCsrfToken();
       }
 
-      let response = await requestClearancePdf(csrfToken);
+      let response = await requestClearanceDocx(csrfToken);
       if (response.status === 419) {
         csrfToken = await refreshCsrfToken();
-        response = await requestClearancePdf(csrfToken);
+        response = await requestClearanceDocx(csrfToken);
       }
 
       if (response.status === 419) {
@@ -195,15 +200,19 @@ export default function Index({
 
       if (!response.ok) {
         const data = await response.json();
+        if (data.errors?.certificate_fee?.length) {
+          setCertificateFeeError(data.errors.certificate_fee[0]);
+          return;
+        }
         const validationMessages = Object.values(data.errors || {}).flat();
         showError('Unable to issue clearance', validationMessages.join(' ') || data.message || 'Please try again.');
         return;
       }
 
-      const pdf = await response.blob();
+      const docx = await response.blob();
       const disposition = response.headers.get('Content-Disposition') || '';
-      const filename = disposition.match(/filename="?([^";]+)"?/i)?.[1] || 'environmental-clearance.pdf';
-      const downloadUrl = URL.createObjectURL(pdf);
+      const filename = disposition.match(/filename="?([^";]+)"?/i)?.[1] || 'environmental-clearance.docx';
+      const downloadUrl = URL.createObjectURL(docx);
       const downloadLink = document.createElement('a');
       downloadLink.href = downloadUrl;
       downloadLink.download = filename;
@@ -213,6 +222,9 @@ export default function Index({
       window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
 
       showSuccess('Clearance issued', `${filename} was generated and saved to the certificate history.`);
+      setCertificateFeeTarget(null);
+      setCertificateFee('');
+      setCertificateFeeError('');
       Inertia.reload({ only: ['establishments'] });
     } catch (error) {
       showError('Error', error.message || 'Failed to generate the environmental clearance.');
@@ -242,9 +254,9 @@ export default function Index({
         return;
       }
 
-      if (window.confirm(`Generate a new environmental clearance for ${establishment.name}?`)) {
-        await handleGenerateCertificate(establishment);
-      }
+      setCertificateFeeTarget(establishment);
+      setCertificateFee('');
+      setCertificateFeeError('');
     } catch (error) {
       showError('Error', error.message || 'Unable to check the establishment certificate history.');
     } finally {
@@ -1237,7 +1249,9 @@ export default function Index({
                   onClick={() => {
                     const establishment = certificateWarning.establishment;
                     setCertificateWarning(null);
-                    handleGenerateCertificate(establishment);
+                    setCertificateFeeTarget(establishment);
+                    setCertificateFee('');
+                    setCertificateFeeError('');
                   }}
                   className="rounded-lg bg-amber-600 px-4 py-2 text-sm font-medium text-white hover:bg-amber-700"
                 >
@@ -1245,6 +1259,75 @@ export default function Index({
                 </button>
               </div>
             </div>
+          </div>
+        )}
+
+        {certificateFeeTarget && (
+          <div className="fixed inset-0 z-[70] flex items-center justify-center bg-gray-900/60 px-4 py-8">
+            <button
+              type="button"
+              className="fixed inset-0"
+              aria-label="Close certificate fee dialog"
+              onClick={() => {
+                if (issuingCertificateId !== certificateFeeTarget.id) setCertificateFeeTarget(null);
+              }}
+            />
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                handleGenerateCertificate(certificateFeeTarget, certificateFee);
+              }}
+              className="relative w-full max-w-md rounded-xl bg-white p-6 shadow-2xl"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="certificate-fee-title"
+            >
+              <h3 id="certificate-fee-title" className="text-lg font-semibold text-gray-900">
+                Enter certificate fee
+              </h3>
+              <p className="mt-2 text-sm text-gray-600">{certificateFeeTarget.name}</p>
+              <p className="mt-1 text-xs text-gray-500">
+                Enter the amount in Philippine pesos. It will be saved in certificate history only.
+              </p>
+              <label className="mt-5 block text-sm font-medium text-gray-700">
+                Certificate fee (PHP)
+                <input
+                  type="number"
+                  min="0"
+                  max="99999999.99"
+                  step="0.01"
+                  required
+                  autoFocus
+                  value={certificateFee}
+                  onChange={(event) => {
+                    setCertificateFee(event.target.value);
+                    setCertificateFeeError('');
+                  }}
+                  aria-invalid={Boolean(certificateFeeError)}
+                  className="mt-1 block w-full rounded-lg border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500"
+                />
+              </label>
+              {certificateFeeError && (
+                <p className="mt-2 text-sm text-red-600" role="alert">{certificateFeeError}</p>
+              )}
+              <div className="mt-6 flex justify-end gap-3">
+                <button
+                  type="button"
+                  disabled={issuingCertificateId === certificateFeeTarget.id}
+                  onClick={() => setCertificateFeeTarget(null)}
+                  className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={issuingCertificateId === certificateFeeTarget.id || certificateFee === ''}
+                  className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+                >
+                  {issuingCertificateId === certificateFeeTarget.id ? 'Generating...' : 'Generate certificate'}
+                </button>
+              </div>
+            </form>
           </div>
         )}
 
@@ -1280,19 +1363,19 @@ export default function Index({
                   they are filled with establishment and renewal details when a certificate is generated.
                 </p>
                 <p className="mb-3 text-xs text-gray-500">
-                  LibreOffice must be installed on the server to preserve the DOCX layout in previews and generated PDFs.
+                  Generated certificates remain DOCX files, preserving the uploaded template layout without requiring LibreOffice.
                 </p>
                 <p className="mb-3 text-xs text-gray-500">
-                  Previously issued PDFs do not change. Preview below shows the active template with sample details.
+                  Download a sample to check the active template with sample details.
                 </p>
                 <a
-                  href="/admin/clearance-template/preview"
+                  href="/admin/clearance-template/sample"
                   target="_blank"
                   rel="noopener noreferrer"
                   className="mb-4 inline-flex items-center gap-2 rounded-lg border border-indigo-200 px-3 py-2 text-sm font-medium text-indigo-700 hover:bg-indigo-50"
                 >
                   <DocumentArrowDownIcon className="h-4 w-4" />
-                  Preview active template
+                  Download sample DOCX
                 </a>
                 <div className="mb-4 rounded-lg bg-gray-50 p-3 font-mono text-xs leading-6 text-gray-700">
                   {[

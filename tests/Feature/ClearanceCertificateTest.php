@@ -2,20 +2,20 @@
 
 namespace Tests\Feature;
 
+use App\Http\Middleware\ShareNotificationsMiddleware;
 use App\Models\BusinessType;
 use App\Models\ClearanceCertificate;
 use App\Models\Establishment;
 use App\Models\User;
-use App\Http\Middleware\ShareNotificationsMiddleware;
+use App\Services\ClearanceCertificateDocxGenerator;
+use App\Services\ClearanceTemplateManager;
 use Carbon\Carbon;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
-use Illuminate\Support\Facades\DB;
-use Illuminate\Http\UploadedFile;
-use App\Services\ClearanceCertificatePdfRenderer;
-use App\Services\LibreOfficePdfConverter;
-use App\Services\ClearanceTemplateManager;
+use PhpOffice\PhpSpreadsheet\IOFactory;
 use PhpOffice\PhpWord\TemplateProcessor;
 use Tests\TestCase;
 
@@ -77,6 +77,8 @@ class ClearanceCertificateTest extends TestCase
             $table->text('address');
             $table->dateTime('issued_at');
             $table->date('expires_at');
+            $table->decimal('certificate_fee', 10, 2)->nullable();
+            $table->string('document_path')->nullable();
             $table->string('pdf_path');
             $table->foreignId('issued_by')->nullable()->constrained('users')->nullOnDelete();
             $table->timestamps();
@@ -152,8 +154,8 @@ class ClearanceCertificateTest extends TestCase
                 'proponent' => 'Business Owner',
                 'address' => $establishment->address,
                 'issued_at' => $issuedAt,
-                'expires_at' => substr($issuedAt, 0, 4) . '-12-31',
-                'pdf_path' => 'clearance-certificates/' . $clearanceNumber . '.pdf',
+                'expires_at' => substr($issuedAt, 0, 4).'-12-31',
+                'pdf_path' => 'clearance-certificates/'.$clearanceNumber.'.pdf',
             ]);
         }
 
@@ -174,7 +176,7 @@ class ClearanceCertificateTest extends TestCase
                 ->where('businessTypes.0.establishments.1.renewed', false));
     }
 
-    public function test_it_generates_yearly_numbered_pdf_clearances_and_keeps_history(): void
+    public function test_it_generates_yearly_numbered_docx_clearances_and_keeps_history(): void
     {
         Carbon::setTestNow(Carbon::parse('2026-12-09 11:00:00', 'Asia/Manila'));
         Storage::fake('local');
@@ -198,25 +200,27 @@ class ClearanceCertificateTest extends TestCase
         $this->assertIsString($csrfResponse->json('token'));
         $this->assertNotSame('', $csrfResponse->json('token'));
 
-        $issueResponse = $this->actingAs($admin)->post($issueRoute)
+        $issueResponse = $this->actingAs($admin)->post($issueRoute, ['certificate_fee' => '1250.50'])
             ->assertOk()
-            ->assertHeader('content-type', 'application/pdf');
+            ->assertHeader('content-type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
         $this->assertStringContainsString(
-            'sunrise-cafe-2026.pdf',
+            'sunrise-cafe-2026.docx',
             $issueResponse->headers->get('content-disposition')
         );
 
         $firstCertificate = ClearanceCertificate::firstOrFail();
         $this->assertSame('2026-0001', $firstCertificate->clearance_number);
+        $this->assertSame('1250.50', $firstCertificate->certificate_fee);
         $this->assertSame('2026-12-31', $firstCertificate->expires_at->toDateString());
-        $this->assertTrue(Storage::disk('local')->exists($firstCertificate->pdf_path));
-        $this->assertStringStartsWith('%PDF', Storage::disk('local')->get($firstCertificate->pdf_path));
+        $this->assertSame($firstCertificate->pdf_path, $firstCertificate->document_path);
+        $this->assertTrue(Storage::disk('local')->exists($firstCertificate->document_path));
+        $this->assertStringStartsWith('PK', Storage::disk('local')->get($firstCertificate->document_path));
 
-        $this->post($issueRoute)->assertOk();
+        $this->post($issueRoute, ['certificate_fee' => '1250.50'])->assertOk();
         $this->assertSame('2026-0002', ClearanceCertificate::orderBy('id')->skip(1)->firstOrFail()->clearance_number);
 
         Carbon::setTestNow(Carbon::parse('2027-01-03 09:00:00', 'Asia/Manila'));
-        $this->post($issueRoute)->assertOk();
+        $this->post($issueRoute, ['certificate_fee' => '1500'])->assertOk();
         $thirdCertificate = ClearanceCertificate::orderBy('id')->skip(2)->firstOrFail();
         $this->assertSame('2027-0001', $thirdCertificate->clearance_number);
         $this->assertSame('2027-12-31', $thirdCertificate->expires_at->toDateString());
@@ -234,20 +238,16 @@ class ClearanceCertificateTest extends TestCase
                 ->component('Admin/EstablishmentCertificates')
                 ->where('establishment.name', 'Sunrise Cafe')
                 ->has('certificates', 3)
-                ->where('certificates.0.clearance_number', '2027-0001'));
+                ->where('certificates.0.clearance_number', '2027-0001')
+                ->where('certificates.0.certificate_fee', '1500.00'));
 
         $downloadResponse = $this->get(route('admin.clearance-certificates.download', $firstCertificate))
             ->assertOk()
-            ->assertHeader('content-type', 'application/pdf');
+            ->assertHeader('content-type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
         $this->assertStringContainsString(
-            'sunrise-cafe-2026.pdf',
+            'sunrise-cafe-2026.docx',
             $downloadResponse->headers->get('content-disposition')
         );
-
-        $this->get(route('admin.clearance-certificates.preview', $firstCertificate))
-            ->assertOk()
-            ->assertHeader('content-type', 'application/pdf')
-            ->assertHeader('content-disposition', 'inline; filename=sunrise-cafe-2026.pdf');
     }
 
     public function test_admin_can_browse_certificates_in_year_folders(): void
@@ -293,7 +293,9 @@ class ClearanceCertificateTest extends TestCase
                 ->where('selectedYear', 2025)
                 ->has('certificates', 1)
                 ->where('certificates.0.clearance_number', '2025-0001')
-                ->where('certificates.0.establishment_name', 'Harbor Cafe'));
+                ->where('certificates.0.establishment_name', 'Harbor Cafe')
+                ->where('certificates.0.proponent', 'Alex Santos')
+                ->where('certificates.0.address', 'Opol'));
     }
 
     public function test_certificate_archive_returns_not_found_for_years_without_certificates(): void
@@ -305,7 +307,128 @@ class ClearanceCertificateTest extends TestCase
             ->assertNotFound();
     }
 
-    public function test_admin_can_download_certificates_in_a_date_range_as_one_pdf(): void
+    public function test_certificate_archive_falls_back_to_establishment_details_when_snapshot_is_blank(): void
+    {
+        $admin = User::factory()->create(['role' => 'admin']);
+        $establishment = Establishment::create([
+            'name' => 'Harbor Cafe',
+            'proponent' => 'Alex Santos',
+            'address' => '123 Main Street, Opol',
+        ]);
+
+        ClearanceCertificate::create([
+            'establishment_id' => $establishment->id,
+            'clearance_number' => '2026-0001',
+            'establishment_name' => 'Harbor Cafe',
+            'business_type_name' => 'Restaurant',
+            'proponent' => '',
+            'address' => '',
+            'issued_at' => '2026-02-10 09:00:00',
+            'expires_at' => '2026-12-31',
+            'pdf_path' => 'clearance-certificates/2026/2026-0001.pdf',
+        ]);
+
+        $this->actingAs($admin)
+            ->get(route('admin.certificates.archive.year', 2026))
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->where('certificates.0.proponent', 'Alex Santos')
+                ->where('certificates.0.address', '123 Main Street, Opol'));
+    }
+
+    public function test_admin_can_export_filtered_certificate_archive_as_a_formatted_excel_file(): void
+    {
+        $admin = User::factory()->create(['role' => 'admin']);
+        $establishment = Establishment::create([
+            'name' => 'Harbor Cafe',
+            'proponent' => 'Alex Santos',
+            'address' => '123 Main Street, Barangay Poblacion, Opol, Misamis Oriental, Philippines',
+        ]);
+
+        ClearanceCertificate::create([
+            'establishment_id' => $establishment->id,
+            'clearance_number' => '2026-0001',
+            'establishment_name' => 'Harbor Cafe',
+            'business_type_name' => 'Restaurant',
+            'proponent' => '',
+            'address' => '',
+            'certificate_fee' => 250.50,
+            'issued_at' => '2026-02-20 09:00:00',
+            'expires_at' => '2026-12-31',
+            'pdf_path' => 'clearance-certificates/2026/2026-0001.pdf',
+        ]);
+        ClearanceCertificate::create([
+            'clearance_number' => '2026-0002',
+            'establishment_name' => 'Other Business',
+            'business_type_name' => 'Retail',
+            'proponent' => 'Sam Example',
+            'address' => 'Opol',
+            'certificate_fee' => 100,
+            'issued_at' => '2026-02-10 09:00:00',
+            'expires_at' => '2026-12-31',
+            'pdf_path' => 'clearance-certificates/2026/2026-0002.pdf',
+        ]);
+
+        Carbon::setTestNow(Carbon::create(2026, 12, 29, 10, 0, 0, 'Asia/Manila'));
+        $response = $this->actingAs($admin)
+            ->get(route('admin.certificates.archive.excel', [
+                'year' => 2026,
+                'start_date' => '2026-02-01',
+                'end_date' => '2026-02-28',
+                'search' => '2026-000',
+            ]))
+            ->assertOk()
+            ->assertHeader('content-type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+
+        $this->assertStringContainsString(
+            'envi-clearance-release-2026-20261229.xlsx',
+            $response->headers->get('content-disposition')
+        );
+
+        $temporaryFile = tempnam(sys_get_temp_dir(), 'clearance-excel-test-');
+        $this->assertNotFalse($temporaryFile);
+        file_put_contents($temporaryFile, $response->streamedContent());
+        $spreadsheet = IOFactory::load($temporaryFile);
+        unlink($temporaryFile);
+
+        $sheet = $spreadsheet->getActiveSheet();
+        $this->assertSame('ENVI CLEARANCE RELEASE (December 29, 2026)', $sheet->getCell('B3')->getValue());
+        $this->assertSame([
+            'No.',
+            'Clearance Number',
+            'Establishment Name',
+            'Proponent',
+            'Business Type',
+            'Address',
+            'Certificate Fee',
+            'Date Issued',
+            'Date Expired',
+        ], $sheet->rangeToArray('A6:I6', null, true, false)[0]);
+        $this->assertCount(2, $sheet->getDrawingCollection());
+        $this->assertSame('2026-0001', $sheet->getCell('B7')->getValue());
+        $this->assertSame('2026-0002', $sheet->getCell('B8')->getValue());
+        $this->assertSame('Harbor Cafe', $sheet->getCell('C7')->getValue());
+        $this->assertSame('Alex Santos', $sheet->getCell('D7')->getValue());
+        $this->assertSame(
+            '123 Main Street, Barangay Poblacion, Opol, Misamis Oriental, Philippines',
+            $sheet->getCell('F7')->getValue()
+        );
+        $this->assertSame(250.5, $sheet->getCell('G7')->getValue());
+        $this->assertSame('Courier New', $sheet->getStyle('C7')->getFont()->getName());
+        $this->assertTrue($sheet->getStyle('F7')->getAlignment()->getWrapText());
+        $this->assertSame(-1.0, $sheet->getRowDimension(7)->getRowHeight());
+        $this->assertSame('PREPARED BY', $sheet->getCell('B11')->getValue());
+        $this->assertSame('NOTED BY', $sheet->getCell('F11')->getValue());
+        $this->assertSame('MENRO STAFF', $sheet->getCell('B14')->getValue());
+        $this->assertSame('ENGR. RANDOLPH Q. HALLASGO', $sheet->getCell('F14')->getValue());
+        $this->assertSame('MENRO', $sheet->getCell('F15')->getValue());
+        $this->assertSame(null, $sheet->getCell('B13')->getValue());
+        $this->assertSame(null, $sheet->getCell('C9')->getValue());
+
+        $spreadsheet->disconnectWorksheets();
+    }
+
+    public function test_admin_can_download_certificates_in_a_date_range_as_a_zip_archive(): void
     {
         Storage::fake('local');
         $admin = User::factory()->create(['role' => 'admin']);
@@ -315,8 +438,8 @@ class ClearanceCertificateTest extends TestCase
             ['2026-02-28 23:59:59', '2026-0002'],
             ['2026-03-01 00:00:00', '2026-0003'],
         ] as [$issuedAt, $clearanceNumber]) {
-            $path = "clearance-certificates/2026/{$clearanceNumber}.pdf";
-            Storage::disk('local')->put($path, $this->sampleCertificatePdf($clearanceNumber));
+            $path = "clearance-certificates/2026/{$clearanceNumber}.docx";
+            Storage::disk('local')->put($path, 'DOCX '.$clearanceNumber);
 
             ClearanceCertificate::create([
                 'clearance_number' => $clearanceNumber,
@@ -326,6 +449,7 @@ class ClearanceCertificateTest extends TestCase
                 'address' => 'Opol',
                 'issued_at' => $issuedAt,
                 'expires_at' => '2026-12-31',
+                'document_path' => $path,
                 'pdf_path' => $path,
             ]);
         }
@@ -337,20 +461,25 @@ class ClearanceCertificateTest extends TestCase
                 'end_date' => '2026-02-28',
             ]))
             ->assertOk()
-            ->assertHeader('content-type', 'application/pdf');
+            ->assertHeader('content-type', 'application/zip');
 
         $this->assertStringContainsString(
-            '2026-02-01_to_2026-02-28.pdf',
+            '2026-02-01_to_2026-02-28.zip',
             $response->headers->get('content-disposition')
         );
+        $archiveContents = $response->streamedContent();
+        $this->assertTrue(str_starts_with($archiveContents, 'PK'));
 
-        $mergedPdf = new \setasign\Fpdi\Fpdi();
-        $this->assertSame(
-            2,
-            $mergedPdf->setSourceFile(
-                \setasign\Fpdi\PdfParser\StreamReader::createByString($response->streamedContent())
-            )
-        );
+        $temporaryArchive = tempnam(sys_get_temp_dir(), 'clearance-archive-test-');
+        $this->assertNotFalse($temporaryArchive);
+        file_put_contents($temporaryArchive, $archiveContents);
+        $zip = new \ZipArchive;
+        $this->assertTrue($zip->open($temporaryArchive));
+        $this->assertSame('DOCX 2026-0001', $zip->getFromName('2026/2026-0001.docx'));
+        $this->assertSame('DOCX 2026-0002', $zip->getFromName('2026/2026-0002.docx'));
+        $this->assertFalse($zip->statName('2026/2026-0003.docx'));
+        $zip->close();
+        unlink($temporaryArchive);
     }
 
     public function test_archive_download_rejects_empty_or_reversed_date_ranges(): void
@@ -368,7 +497,7 @@ class ClearanceCertificateTest extends TestCase
             ->assertNotFound();
     }
 
-    public function test_clearance_issue_date_uses_correct_ordinal_day_suffixes(): void
+    public function test_clearance_issue_date_uses_correct_ordinal_day_suffixes_in_docx_generation(): void
     {
         Storage::fake('local');
         $admin = User::factory()->create(['role' => 'admin']);
@@ -396,33 +525,30 @@ class ClearanceCertificateTest extends TestCase
             31 => '31st',
         ];
         $dayIndex = 0;
-        $converter = \Mockery::mock(LibreOfficePdfConverter::class);
-        $converter->shouldReceive('convert')
+        $generator = \Mockery::mock(ClearanceCertificateDocxGenerator::class);
+        $generator->shouldReceive('generate')
             ->times(count($days))
-            ->withArgs(function (string $docxPath) use ($days, &$dayIndex): bool {
-                $zip = new \ZipArchive();
-                $this->assertTrue($zip->open($docxPath));
-                $xml = $zip->getFromName('word/document.xml');
-                $zip->close();
-
+            ->withArgs(function (array $fields) use ($days, &$dayIndex): bool {
                 $expectedDay = array_values($days)[$dayIndex++];
-                $this->assertStringContainsString('<w:t>'.$expectedDay.'</w:t>', $xml);
+                $this->assertSame($expectedDay, $fields['issue_day']);
 
                 return true;
             })
-            ->andReturn('%PDF-1.4 test');
-        $this->app->instance(LibreOfficePdfConverter::class, $converter);
+            ->andReturn('DOCX test data');
+        $this->app->instance(ClearanceCertificateDocxGenerator::class, $generator);
         $this->actingAs($admin);
 
         foreach (array_keys($days) as $day) {
             Carbon::setTestNow(Carbon::create(2026, 12, $day, 11, 0, 0, 'Asia/Manila'));
-            $this->post(route('admin.establishments.clearance-certificates.issue', $establishment))
+            $this->post(route('admin.establishments.clearance-certificates.issue', $establishment), [
+                'certificate_fee' => '100.00',
+            ])
                 ->assertOk()
-                ->assertHeader('content-type', 'application/pdf');
+                ->assertHeader('content-type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
         }
     }
 
-    public function test_it_releases_the_sequence_transaction_before_rendering_the_pdf(): void
+    public function test_it_releases_the_sequence_transaction_before_generating_the_docx(): void
     {
         Storage::fake('local');
         $admin = User::factory()->create(['role' => 'admin']);
@@ -437,21 +563,23 @@ class ClearanceCertificateTest extends TestCase
             'type_of_business_id' => $businessType->id,
         ]);
 
-        $renderer = \Mockery::mock(ClearanceCertificatePdfRenderer::class);
-        $renderer->shouldReceive('render')
+        $generator = \Mockery::mock(ClearanceCertificateDocxGenerator::class);
+        $generator->shouldReceive('generate')
             ->once()
             ->withArgs(function (array $fields): bool {
                 $this->assertSame(0, DB::transactionLevel());
 
                 return $fields['clearance_number'] === '2026-0001';
             })
-            ->andReturn('%PDF-1.4 test');
-        $this->app->instance(ClearanceCertificatePdfRenderer::class, $renderer);
+            ->andReturn('DOCX test data');
+        $this->app->instance(ClearanceCertificateDocxGenerator::class, $generator);
 
         $this->actingAs($admin)
-            ->post(route('admin.establishments.clearance-certificates.issue', $establishment))
+            ->post(route('admin.establishments.clearance-certificates.issue', $establishment), [
+                'certificate_fee' => '100.00',
+            ])
             ->assertOk()
-            ->assertHeader('content-type', 'application/pdf');
+            ->assertHeader('content-type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
 
         $this->assertDatabaseHas('clearance_certificates', [
             'establishment_id' => $establishment->id,
@@ -459,11 +587,11 @@ class ClearanceCertificateTest extends TestCase
         ]);
     }
 
-    public function test_it_escapes_establishment_text_before_replacing_docx_placeholders(): void
+    public function test_it_generates_a_valid_docx_and_escapes_replaced_values(): void
     {
-        $pdf = app(ClearanceCertificatePdfRenderer::class)->render([
+        $docx = app(ClearanceCertificateDocxGenerator::class)->generate([
             'clearance_number' => '2026-0001',
-            'establishment_name' => 'Sunrise Cafe & Bakery',
+            'establishment_name' => 'Café Sunrise & Bakery',
             'business_type_name' => 'Food & Beverage',
             'proponent' => 'Alex Santos & Family',
             'address' => '123 Main Street, Opol & Misamis Oriental',
@@ -474,57 +602,38 @@ class ClearanceCertificateTest extends TestCase
             'expires_at' => 'December 31, 2026',
         ]);
 
-        $this->assertStringStartsWith('%PDF', $pdf);
-    }
+        $this->assertStringStartsWith('PK', $docx);
 
-    public function test_it_formats_business_name_and_line_of_business_as_12_point_times_new_roman(): void
-    {
-        Storage::fake('local');
-        $converter = \Mockery::mock(LibreOfficePdfConverter::class);
-        $converter->shouldReceive('convert')
-            ->once()
-            ->withArgs(function (string $docxPath): bool {
-                $zip = new \ZipArchive();
-                $this->assertTrue($zip->open($docxPath));
-                $xml = $zip->getFromName('word/document.xml');
-                $zip->close();
+        $temporaryDocx = tempnam(sys_get_temp_dir(), 'clearance-test-');
+        $this->assertNotFalse($temporaryDocx);
+        file_put_contents($temporaryDocx, $docx);
 
-                $document = new \DOMDocument();
-                $this->assertTrue($document->loadXML($xml));
-                $xpath = new \DOMXPath($document);
-                $xpath->registerNamespace('w', 'http://schemas.openxmlformats.org/wordprocessingml/2006/main');
+        $zip = new \ZipArchive;
+        $this->assertTrue($zip->open($temporaryDocx));
+        $xml = $zip->getFromName('word/document.xml');
+        $zip->close();
+        unlink($temporaryDocx);
 
-                foreach (['Sunrise Cafe', 'Retail Store'] as $value) {
-                    $textNode = $xpath->query('//w:t[text()="'.$value.'"]')->item(0);
-                    $this->assertNotNull($textNode);
-                    $run = $textNode->parentNode;
-                    $fontName = $xpath->query('./w:rPr/w:rFonts/@w:ascii', $run)->item(0);
-                    $fontSize = $xpath->query('./w:rPr/w:sz/@w:val', $run)->item(0);
+        $this->assertIsString($xml);
+        $this->assertStringContainsString('CAFÉ SUNRISE &amp; BAKERY', $xml);
+        $this->assertStringContainsString('FOOD &amp; BEVERAGE', $xml);
+        $this->assertStringNotContainsString('${establishment_name}', $xml);
 
-                    $this->assertSame('Times New Roman', $fontName?->nodeValue);
-                    $this->assertSame('24', $fontSize?->nodeValue);
-                }
+        $document = new \DOMDocument;
+        $this->assertTrue($document->loadXML($xml));
+        $xpath = new \DOMXPath($document);
+        $xpath->registerNamespace('w', 'http://schemas.openxmlformats.org/wordprocessingml/2006/main');
 
-                return true;
-            })
-            ->andReturn('%PDF-1.4 test');
-        $this->app->instance(LibreOfficePdfConverter::class, $converter);
+        foreach (['CAFÉ SUNRISE & BAKERY', 'FOOD & BEVERAGE'] as $value) {
+            $textNode = $xpath->query('//w:t[text()="'.$value.'"]')->item(0);
+            $this->assertNotNull($textNode);
+            $run = $textNode->parentNode;
+            $fontName = $xpath->query('./w:rPr/w:rFonts/@w:ascii', $run)->item(0);
+            $fontSize = $xpath->query('./w:rPr/w:sz/@w:val', $run)->item(0);
 
-        $pdf = app(ClearanceCertificatePdfRenderer::class)->render([
-            'establishment_name' => 'Sunrise Cafe',
-            'business_type_name' => 'Retail Store',
-        ]);
-
-        $this->assertStringStartsWith('%PDF', $pdf);
-    }
-
-    private function sampleCertificatePdf(string $label): string
-    {
-        $pdf = new \Dompdf\Dompdf();
-        $pdf->loadHtml('<h1>'.$label.'</h1>');
-        $pdf->render();
-
-        return $pdf->output();
+            $this->assertSame('Times New Roman', $fontName?->nodeValue);
+            $this->assertSame('24', $fontSize?->nodeValue);
+        }
     }
 
     public function test_it_does_not_issue_a_clearance_when_required_establishment_details_are_missing(): void
@@ -533,9 +642,41 @@ class ClearanceCertificateTest extends TestCase
         $establishment = Establishment::create(['name' => 'Name Only Store']);
 
         $this->actingAs($admin)
-            ->post(route('admin.establishments.clearance-certificates.issue', $establishment))
+            ->post(route('admin.establishments.clearance-certificates.issue', $establishment), [
+                'certificate_fee' => '100.00',
+            ])
             ->assertUnprocessable()
             ->assertJsonValidationErrors(['proponent', 'address', 'business_type_name']);
+
+        $this->assertDatabaseCount('clearance_certificates', 0);
+        $this->assertDatabaseCount('clearance_certificate_sequences', 0);
+    }
+
+    public function test_certificate_fee_is_required_and_must_have_at_most_two_decimal_places(): void
+    {
+        $admin = User::factory()->create(['role' => 'admin']);
+        $businessType = BusinessType::create([
+            'name' => 'Restaurant',
+            'is_active' => true,
+        ]);
+        $establishment = Establishment::create([
+            'name' => 'Sunrise Cafe',
+            'proponent' => 'Alex Santos',
+            'address' => '123 Main Street, Opol',
+            'type_of_business_id' => $businessType->id,
+        ]);
+        $this->actingAs($admin);
+        $route = route('admin.establishments.clearance-certificates.issue', $establishment);
+
+        $this->postJson($route)
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('certificate_fee');
+        $this->postJson($route, ['certificate_fee' => '125.999'])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('certificate_fee');
+        $this->postJson($route, ['certificate_fee' => '-1'])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('certificate_fee');
 
         $this->assertDatabaseCount('clearance_certificates', 0);
         $this->assertDatabaseCount('clearance_certificate_sequences', 0);
@@ -563,13 +704,12 @@ class ClearanceCertificateTest extends TestCase
             Storage::disk('local')->path(ClearanceTemplateManager::ACTIVE_TEMPLATE_PATH),
             app(ClearanceTemplateManager::class)->activePath()
         );
-        $previewResponse = $this->actingAs($admin)
-            ->get(route('admin.clearance-template.preview'))
+        $sampleResponse = $this->actingAs($admin)
+            ->get(route('admin.clearance-template.sample'))
             ->assertOk()
-            ->assertHeader('content-type', 'application/pdf')
-            ->assertHeader('content-disposition', 'inline; filename="clearance-template-preview.pdf"');
-        $this->assertStringContainsString('no-store', $previewResponse->headers->get('Cache-Control'));
-        $this->assertStringStartsWith('%PDF', $previewResponse->getContent());
+            ->assertHeader('content-type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document')
+            ->assertHeader('content-disposition', 'attachment; filename="clearance-template-sample.docx"');
+        $this->assertStringStartsWith('PK', $sampleResponse->getContent());
 
         $businessType = BusinessType::create([
             'name' => 'Restaurant',
@@ -582,9 +722,11 @@ class ClearanceCertificateTest extends TestCase
             'type_of_business_id' => $businessType->id,
         ]);
         $this->actingAs($admin)
-            ->post(route('admin.establishments.clearance-certificates.issue', $establishment))
+            ->post(route('admin.establishments.clearance-certificates.issue', $establishment), [
+                'certificate_fee' => '100.00',
+            ])
             ->assertOk()
-            ->assertHeader('content-type', 'application/pdf');
+            ->assertHeader('content-type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
 
         $this->actingAs($admin)
             ->deleteJson(route('admin.clearance-template.reset'))

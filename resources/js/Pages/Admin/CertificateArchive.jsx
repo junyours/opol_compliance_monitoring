@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Head, Link } from '@inertiajs/react';
+import Pagination from '@/Components/Pagination';
 import {
     ArrowDownTrayIcon,
     ArrowLeftIcon,
@@ -8,11 +9,11 @@ import {
     CalendarDaysIcon,
     ChevronRightIcon,
     DocumentTextIcon,
-    EyeIcon,
     FolderIcon,
     MagnifyingGlassIcon,
-    XMarkIcon,
 } from '@heroicons/react/24/outline';
+
+const ITEMS_PER_PAGE = 10;
 
 function formatDate(dateString) {
     if (!dateString) return 'N/A';
@@ -25,63 +26,13 @@ function formatDate(dateString) {
     });
 }
 
-function CertificatePreview({ certificate, onClose }) {
-    useEffect(() => {
-        const handleKeyDown = (event) => {
-            if (event.key === 'Escape') onClose();
-        };
+function formatFee(value) {
+    if (value === null || value === undefined) return 'Not recorded';
 
-        window.addEventListener('keydown', handleKeyDown);
-        return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [onClose]);
-
-    return (
-        <div
-            className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/80 p-3 backdrop-blur-sm sm:p-6"
-            role="dialog"
-            aria-modal="true"
-            aria-label={`Certificate ${certificate.clearance_number}`}
-        >
-            <button
-                type="button"
-                className="absolute inset-0 h-full w-full cursor-default"
-                aria-label="Close certificate preview"
-                onClick={onClose}
-            />
-            <section className="relative z-10 flex h-[min(90vh,900px)] w-full max-w-6xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
-                <header className="flex items-center justify-between gap-4 border-b border-slate-200 px-4 py-3 sm:px-6">
-                    <div className="min-w-0">
-                        <p className="truncate text-sm font-semibold text-slate-900">
-                            Environmental clearance · {certificate.clearance_number}
-                        </p>
-                        <p className="truncate text-xs text-slate-500">{certificate.establishment_name}</p>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-2">
-                        <a
-                            href={route('admin.clearance-certificates.download', certificate.id)}
-                            className="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-3 py-2 text-sm font-semibold text-white transition hover:bg-blue-800"
-                        >
-                            <ArrowDownTrayIcon className="h-4 w-4" />
-                            <span className="hidden sm:inline">Download</span>
-                        </a>
-                        <button
-                            type="button"
-                            onClick={onClose}
-                            aria-label="Close preview"
-                            className="rounded-lg p-2 text-slate-500 transition hover:bg-slate-100 hover:text-slate-900"
-                        >
-                            <XMarkIcon className="h-5 w-5" />
-                        </button>
-                    </div>
-                </header>
-                <iframe
-                    title={`Environmental clearance ${certificate.clearance_number}`}
-                    src={route('admin.clearance-certificates.preview', certificate.id)}
-                    className="min-h-0 flex-1 border-0 bg-slate-100"
-                />
-            </section>
-        </div>
-    );
+    return new Intl.NumberFormat('en-PH', {
+        style: 'currency',
+        currency: 'PHP',
+    }).format(Number(value));
 }
 
 export default function CertificateArchive({
@@ -94,7 +45,7 @@ export default function CertificateArchive({
     const [search, setSearch] = useState('');
     const [startDate, setStartDate] = useState('');
     const [endDate, setEndDate] = useState('');
-    const [viewingCertificate, setViewingCertificate] = useState(null);
+    const [currentPage, setCurrentPage] = useState(1);
 
     const filteredYears = useMemo(
         () => years.filter(({ year }) => String(year).includes(search.trim())),
@@ -120,6 +71,20 @@ export default function CertificateArchive({
             certificate.business_type_name,
         ].some((value) => value?.toLowerCase().includes(query)));
     }, [dateFilteredCertificates, search]);
+    const totalCertificateFee = filteredCertificates.reduce(
+        (totalCents, certificate) => totalCents + (
+            certificate.certificate_fee === null || certificate.certificate_fee === undefined
+                ? 0
+                : Math.round(Number(certificate.certificate_fee) * 100)
+        ),
+        0,
+    ) / 100;
+    const totalPages = Math.ceil(filteredCertificates.length / ITEMS_PER_PAGE);
+    const page = Math.min(currentPage, Math.max(totalPages, 1));
+    const pageCertificates = useMemo(
+        () => filteredCertificates.slice((page - 1) * ITEMS_PER_PAGE, page * ITEMS_PER_PAGE),
+        [filteredCertificates, page],
+    );
 
     const isYearView = selectedYear !== null;
     const invalidDateRange = startDate && endDate && startDate > endDate;
@@ -129,6 +94,14 @@ export default function CertificateArchive({
             year: selectedYear,
             start_date: startDate || null,
             end_date: endDate || null,
+        });
+    const excelExportUrl = selectedYear === null
+        ? null
+        : route('admin.certificates.archive.excel', {
+            year: selectedYear,
+            start_date: startDate || null,
+            end_date: endDate || null,
+            search: search.trim() || null,
         });
 
     return (
@@ -164,8 +137,8 @@ export default function CertificateArchive({
                             </h1>
                             <p className="mt-2 text-sm leading-6 text-blue-100/80 sm:text-base">
                                 {isYearView
-                                    ? 'Review, preview, and download every clearance issued during this year.'
-                                    : 'A secure, organized library of issued clearances. Open a year folder to browse its certificates.'}
+                                    ? 'Browse and download the editable DOCX certificates issued during this year.'
+                                    : 'A secure, organized library of issued clearances. Open a year folder to browse its documents.'}
                             </p>
                         </div>
                         {!isYearView && (
@@ -203,7 +176,10 @@ export default function CertificateArchive({
                         <input
                             type="search"
                             value={search}
-                            onChange={(event) => setSearch(event.target.value)}
+                            onChange={(event) => {
+                                setSearch(event.target.value);
+                                setCurrentPage(1);
+                            }}
                             placeholder={isYearView ? 'Search certificates...' : 'Find a year...'}
                             aria-label={isYearView ? 'Search certificates' : 'Find a year'}
                             className="w-full rounded-xl border-slate-200 bg-white py-2.5 pl-10 pr-4 text-sm shadow-sm outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-4 focus:ring-blue-100"
@@ -228,7 +204,10 @@ export default function CertificateArchive({
                                         type="date"
                                         value={startDate}
                                         max={endDate || undefined}
-                                        onChange={(event) => setStartDate(event.target.value)}
+                                        onChange={(event) => {
+                                            setStartDate(event.target.value);
+                                            setCurrentPage(1);
+                                        }}
                                         className="mt-1 block rounded-lg border-slate-200 text-sm shadow-sm focus:border-blue-500 focus:ring-blue-500"
                                     />
                                 </label>
@@ -238,19 +217,39 @@ export default function CertificateArchive({
                                         type="date"
                                         value={endDate}
                                         min={startDate || undefined}
-                                        onChange={(event) => setEndDate(event.target.value)}
+                                        onChange={(event) => {
+                                            setEndDate(event.target.value);
+                                            setCurrentPage(1);
+                                        }}
                                         className="mt-1 block rounded-lg border-slate-200 text-sm shadow-sm focus:border-blue-500 focus:ring-blue-500"
                                     />
                                 </label>
-                                <button
-                                    type="button"
-                                    disabled={dateFilteredCertificates.length === 0 || invalidDateRange}
-                                    onClick={() => window.location.assign(archiveDownloadUrl)}
-                                    className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-800 disabled:cursor-not-allowed disabled:bg-slate-300"
-                                >
-                                    <ArrowDownTrayIcon className="h-4 w-4" />
-                                    Download PDFs ({dateFilteredCertificates.length})
-                                </button>
+                                <div className="flex flex-wrap gap-2">
+                                    <a
+                                        href={excelExportUrl}
+                                        aria-disabled={filteredCertificates.length === 0 || invalidDateRange}
+                                        onClick={(event) => {
+                                            if (filteredCertificates.length === 0 || invalidDateRange) event.preventDefault();
+                                        }}
+                                        className={`inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition ${
+                                            filteredCertificates.length === 0 || invalidDateRange
+                                                ? 'pointer-events-none bg-slate-300'
+                                                : 'bg-emerald-700 hover:bg-emerald-800'
+                                        }`}
+                                    >
+                                        <ArrowDownTrayIcon className="h-4 w-4" />
+                                        Export Excel ({filteredCertificates.length})
+                                    </a>
+                                    <button
+                                        type="button"
+                                        disabled={dateFilteredCertificates.length === 0 || invalidDateRange}
+                                        onClick={() => window.location.assign(archiveDownloadUrl)}
+                                        className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-800 disabled:cursor-not-allowed disabled:bg-slate-300"
+                                    >
+                                        <ArrowDownTrayIcon className="h-4 w-4" />
+                                        Download archive ({dateFilteredCertificates.length})
+                                    </button>
+                                </div>
                             </div>
                         </div>
                         {invalidDateRange && (
@@ -266,6 +265,20 @@ export default function CertificateArchive({
                                 {endDate && ` through ${formatDate(endDate)}`}
                             </div>
                         ) : null}
+                        <div className="border-b border-slate-100 px-5 py-4 sm:px-6">
+                            <div className="rounded-xl border border-blue-100 bg-blue-50 px-4 py-3">
+                                <p className="text-xs font-semibold uppercase tracking-wide text-blue-700">
+                                    Total fees for filtered records
+                                </p>
+                                <p className="mt-1 text-2xl font-bold text-blue-950">
+                                    {formatFee(totalCertificateFee)}
+                                </p>
+                                <p className="mt-1 text-xs text-blue-800/75">
+                                    {filteredCertificates.length} {filteredCertificates.length === 1 ? 'certificate' : 'certificates'};
+                                    fees not recorded are excluded.
+                                </p>
+                            </div>
+                        </div>
                         {filteredCertificates.length === 0 ? (
                             <div className="px-6 py-16 text-center">
                                 <DocumentTextIcon className="mx-auto h-10 w-10 text-slate-300" />
@@ -275,45 +288,152 @@ export default function CertificateArchive({
                                 </p>
                             </div>
                         ) : (
-                            <div className="overflow-x-auto">
-                                <table className="min-w-full divide-y divide-slate-100">
-                                    <thead className="bg-slate-50/80">
-                                        <tr className="text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
-                                            <th className="px-5 py-3.5 sm:px-6">Certificate</th>
-                                            <th className="px-5 py-3.5">Establishment</th>
-                                            <th className="px-5 py-3.5">Business type</th>
-                                            <th className="px-5 py-3.5">Issued</th>
-                                            <th className="px-5 py-3.5">Expires</th>
-                                            <th className="px-5 py-3.5 text-right">Actions</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody className="divide-y divide-slate-100">
-                                        {filteredCertificates.map((certificate) => (
-                                            <tr key={certificate.id} className="text-sm transition hover:bg-slate-50/70">
-                                                <td className="whitespace-nowrap px-5 py-4 font-semibold text-slate-900 sm:px-6">
-                                                    {certificate.clearance_number}
-                                                </td>
-                                                <td className="min-w-52 px-5 py-4 text-slate-700">{certificate.establishment_name}</td>
-                                                <td className="whitespace-nowrap px-5 py-4 text-slate-600">{certificate.business_type_name}</td>
-                                                <td className="whitespace-nowrap px-5 py-4 text-slate-600">{formatDate(certificate.issued_at)}</td>
-                                                <td className="whitespace-nowrap px-5 py-4 text-slate-600">{formatDate(certificate.expires_at)}</td>
-                                                <td className="whitespace-nowrap px-5 py-4 text-right">
-                                                    <div className="inline-flex items-center gap-1">
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => setViewingCertificate(certificate)}
-                                                            className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold text-blue-700 transition hover:bg-blue-50"
-                                                        >
-                                                            <EyeIcon className="h-4 w-4" />
-                                                            Preview
-                                                        </button>
-                                                    </div>
-                                                </td>
+                            <>
+                                <div className="space-y-3 p-3 lg:hidden">
+                                    {pageCertificates.map((certificate) => (
+                                        <article
+                                            key={certificate.id}
+                                            className="rounded-xl border border-slate-200 p-4 shadow-sm"
+                                        >
+                                            <div className="flex items-start justify-between gap-3">
+                                                <div className="min-w-0">
+                                                    <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                                                        {certificate.clearance_number}
+                                                    </p>
+                                                    <p className="mt-1 break-words text-justify text-sm font-semibold text-slate-900 [overflow-wrap:anywhere]">
+                                                        {certificate.establishment_name}
+                                                    </p>
+                                                </div>
+                                                <a
+                                                    href={route('admin.clearance-certificates.download', certificate.id)}
+                                                    className="inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50"
+                                                >
+                                                    <ArrowDownTrayIcon className="h-4 w-4" />
+                                                    Download
+                                                </a>
+                                            </div>
+                                            <dl className="mt-4 grid grid-cols-2 gap-x-3 gap-y-3 border-t border-slate-100 pt-3 text-sm">
+                                                <div className="min-w-0">
+                                                    <dt className="text-xs font-medium text-slate-500">Business type</dt>
+                                                    <dd className="mt-1 break-words text-justify text-slate-700 [overflow-wrap:anywhere]">
+                                                        {certificate.business_type_name}
+                                                    </dd>
+                                                </div>
+                                                <div className="col-span-2 min-w-0">
+                                                    <dt className="text-xs font-medium text-slate-500">Proponent</dt>
+                                                    <dd className="mt-1 break-words text-justify text-slate-700 [overflow-wrap:anywhere]">
+                                                        {certificate.proponent || 'Not recorded'}
+                                                    </dd>
+                                                </div>
+                                                <div className="col-span-2 min-w-0">
+                                                    <dt className="text-xs font-medium text-slate-500">Address</dt>
+                                                    <dd className="mt-1 break-words text-justify text-slate-700 [overflow-wrap:anywhere]">
+                                                        {certificate.address || 'Not recorded'}
+                                                    </dd>
+                                                </div>
+                                                <div className="min-w-0">
+                                                    <dt className="text-xs font-medium text-slate-500">Fee</dt>
+                                                    <dd className="mt-1 break-words text-slate-700 [overflow-wrap:anywhere]">
+                                                        {formatFee(certificate.certificate_fee)}
+                                                    </dd>
+                                                </div>
+                                                <div className="min-w-0">
+                                                    <dt className="text-xs font-medium text-slate-500">Issued</dt>
+                                                    <dd className="mt-1 break-words text-slate-700 [overflow-wrap:anywhere]">
+                                                        {formatDate(certificate.issued_at)}
+                                                    </dd>
+                                                </div>
+                                                <div className="min-w-0">
+                                                    <dt className="text-xs font-medium text-slate-500">Expires</dt>
+                                                    <dd className="mt-1 break-words text-slate-700 [overflow-wrap:anywhere]">
+                                                        {formatDate(certificate.expires_at)}
+                                                    </dd>
+                                                </div>
+                                            </dl>
+                                        </article>
+                                    ))}
+                                </div>
+                                <div className="hidden lg:block">
+                                    <table className="w-full table-fixed">
+                                        <colgroup>
+                                            <col className="w-[18%]" />
+                                            <col className="w-[15%]" />
+                                            <col className="w-[27%]" />
+                                            <col className="w-[17%]" />
+                                            <col className="w-[11%]" />
+                                            <col className="w-[12%]" />
+                                        </colgroup>
+                                        <thead className="bg-slate-50">
+                                            <tr className="border-y border-slate-200 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
+                                                <th className="px-4 py-3.5">Certificate</th>
+                                                <th className="px-4 py-3.5">Business type</th>
+                                                <th className="px-4 py-3.5">Applicant and address</th>
+                                                <th className="px-4 py-3.5">Dates</th>
+                                                <th className="px-4 py-3.5">Fee</th>
+                                                <th className="px-4 py-3.5 text-center">Document</th>
                                             </tr>
-                                        ))}
-                                    </tbody>
-                                </table>
-                            </div>
+                                        </thead>
+                                        <tbody className="divide-y divide-slate-100">
+                                            {pageCertificates.map((certificate) => (
+                                                <tr key={certificate.id} className="align-top text-sm transition odd:bg-white even:bg-slate-50/40 hover:bg-blue-50/50">
+                                                    <td className="px-4 py-4">
+                                                        <p className="break-words font-semibold text-slate-900 [overflow-wrap:anywhere]">
+                                                            {certificate.clearance_number}
+                                                        </p>
+                                                        <p className="mt-1 break-words text-justify text-slate-600 [overflow-wrap:anywhere]">
+                                                            {certificate.establishment_name}
+                                                        </p>
+                                                    </td>
+                                                    <td className="px-4 py-4">
+                                                        <p className="break-words text-justify text-slate-700 [overflow-wrap:anywhere]">
+                                                            {certificate.business_type_name}
+                                                        </p>
+                                                    </td>
+                                                    <td className="px-4 py-4">
+                                                        <p className="text-xs font-medium uppercase tracking-wide text-slate-500">Proponent</p>
+                                                        <p className="mt-0.5 break-words text-justify text-slate-700 [overflow-wrap:anywhere]">
+                                                            {certificate.proponent || 'Not recorded'}
+                                                        </p>
+                                                        <p className="mt-3 text-xs font-medium uppercase tracking-wide text-slate-500">Address</p>
+                                                        <p className="mt-0.5 break-words text-justify text-slate-700 [overflow-wrap:anywhere]">
+                                                            {certificate.address || 'Not recorded'}
+                                                        </p>
+                                                    </td>
+                                                    <td className="px-4 py-4">
+                                                        <p className="text-xs font-medium uppercase tracking-wide text-slate-500">Issued</p>
+                                                        <p className="mt-0.5 break-words text-slate-700 [overflow-wrap:anywhere]">
+                                                            {formatDate(certificate.issued_at)}
+                                                        </p>
+                                                        <p className="mt-3 text-xs font-medium uppercase tracking-wide text-slate-500">Expires</p>
+                                                        <p className="mt-0.5 break-words text-slate-700 [overflow-wrap:anywhere]">
+                                                            {formatDate(certificate.expires_at)}
+                                                        </p>
+                                                    </td>
+                                                    <td className="break-words px-4 py-4 font-semibold text-slate-800 [overflow-wrap:anywhere]">
+                                                        {formatFee(certificate.certificate_fee)}
+                                                    </td>
+                                                    <td className="px-4 py-4 text-center">
+                                                        <a
+                                                            href={route('admin.clearance-certificates.download', certificate.id)}
+                                                            className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-blue-200 px-3 py-2 text-xs font-semibold text-blue-700 transition hover:bg-blue-50"
+                                                        >
+                                                            <ArrowDownTrayIcon className="h-4 w-4" />
+                                                            Download
+                                                        </a>
+                                                    </td>
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                </div>
+                                <Pagination
+                                    currentPage={page}
+                                    totalPages={totalPages}
+                                    onPageChange={setCurrentPage}
+                                    itemsPerPage={ITEMS_PER_PAGE}
+                                    totalItems={filteredCertificates.length}
+                                />
+                            </>
                         )}
                     </section>
                 ) : filteredYears.length === 0 ? (
@@ -369,12 +489,6 @@ export default function CertificateArchive({
                 )}
             </main>
 
-            {viewingCertificate && (
-                <CertificatePreview
-                    certificate={viewingCertificate}
-                    onClose={() => setViewingCertificate(null)}
-                />
-            )}
         </AuthenticatedLayout>
     );
 }

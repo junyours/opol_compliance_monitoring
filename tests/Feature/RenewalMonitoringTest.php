@@ -65,6 +65,8 @@ class RenewalMonitoringTest extends TestCase
             $table->text('address');
             $table->dateTime('issued_at');
             $table->date('expires_at');
+            $table->decimal('certificate_fee', 10, 2)->nullable();
+            $table->string('document_path')->nullable();
             $table->string('pdf_path');
             $table->foreignId('issued_by')->nullable()->constrained('users')->nullOnDelete();
             $table->timestamps();

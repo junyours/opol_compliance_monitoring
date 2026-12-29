@@ -19,6 +19,8 @@ class ClearanceCertificate extends Model
         'address',
         'issued_at',
         'expires_at',
+        'certificate_fee',
+        'document_path',
         'pdf_path',
         'issued_by',
     ];
@@ -26,6 +28,7 @@ class ClearanceCertificate extends Model
     protected $casts = [
         'issued_at' => 'datetime',
         'expires_at' => 'date',
+        'certificate_fee' => 'decimal:2',
     ];
 
     public function establishment(): BelongsTo
